@@ -256,6 +256,9 @@ const EventTimelineCard = ({ event, formatDateTime }) => {
   );
 };
 
+const isHidden3DCrashEvent = (event) =>
+  ['iframe_crash', 'iframe_stuck', 'playcanvas_crash'].includes(event.eventName);
+
 const VisitorOverviewTab = ({ data, formatDate, formatDateTime }) => {
   const stepTracking = data.stepTracking;
   const events = data.events && !Array.isArray(data.events) ? Object.values(data.events) : (data.events || []);
@@ -718,7 +721,9 @@ const VisitorDetailPanel = ({ visitorId, onClose }) => {
 
               {activeTab === 'timeline' && (
                 <div className="animate-fade-in relative pl-4 border-l-2 border-slate-200 space-y-4">
-                  {(Array.isArray(data.events) ? data.events : Object.values(data.events || {})).map(event => (
+                  {(Array.isArray(data.events) ? data.events : Object.values(data.events || {}))
+                    .filter(event => !isHidden3DCrashEvent(event))
+                    .map(event => (
                     <div key={event.id} className="relative">
                       <div className="absolute -left-[21px] top-4 w-3 h-3 rounded-full bg-sky-500 ring-4 ring-white" />
                       <EventTimelineCard event={event} formatDateTime={formatDateTime} />
@@ -873,11 +878,6 @@ export default function VisitorsPage() {
                         <div className="flex flex-col">
                           <div className="flex items-center gap-2">
                             <span className="font-bold text-slate-800 text-sm max-w-full [240px] truncate">{v.visitorId}</span>
-                            {(v.hasCrash || v.events?.some(e => ['iframe_crash', 'iframe_stuck', 'playcanvas_crash'].includes(e.eventName))) && (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-rose-100 text-rose-700 border border-rose-200 shrink-0">
-                                <AlertTriangle className="w-3 h-3 text-rose-600" /> 3D Crash
-                              </span>
-                            )}
                           </div>
                           <div className="flex flex-row mt-1">
                             <span className="text-slate-500 text-xs ">{v.name} </span>{v.email ? <span className="text-slate-500 text-xs "> • {v.email}</span> : null}
