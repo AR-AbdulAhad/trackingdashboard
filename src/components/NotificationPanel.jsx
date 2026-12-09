@@ -11,6 +11,9 @@ const ICONS = {
 
 export default function NotificationPanel({ isOpen, onClose }) {
   const { notifications, markAllAsRead, markAsRead } = useNotifications();
+  const visibleNotifications = notifications.filter(
+    (notif) => !['iframe_crash', 'iframe_stuck', 'playcanvas_crash'].includes(notif.type)
+  );
 
   return (
     <>
@@ -39,13 +42,13 @@ export default function NotificationPanel({ isOpen, onClose }) {
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
-          {notifications.length === 0 ? (
+          {visibleNotifications.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-full text-slate-400">
               <Bell className="w-10 h-10 mb-3 opacity-20" />
               <p className="text-sm font-medium">No new notifications</p>
             </div>
           ) : (
-            notifications.map((notif) => {
+            visibleNotifications.map((notif) => {
               const { icon: Icon, color, bg } = ICONS[notif.type] || ICONS.new_visitor;
               return (
                 <div
