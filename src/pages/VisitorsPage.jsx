@@ -1,6 +1,6 @@
-import { orderLabel, uniquePurchasedOrders } from '../lib/orderDisplay';
+import { orderLabel, orderNumber, uniquePurchasedOrders } from '../lib/orderDisplay';
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { getVisitors, getVisitorDetails, getRecordingPlayback } from '../lib/api';
 import PageHeader from '../components/PageHeader';
 import {
@@ -98,7 +98,7 @@ const EventTimelineCard = ({ event, formatDateTime }) => {
   const isStepView = event.eventName === 'configurator_step_view';
   const isCompleted = event.eventName === 'configurator_completed' || event.eventName === 'purchase_completed' || event.eventName === 'purchase';
   const isStarted = event.eventName === 'configurator_started';
-  const isCommerce = ['add_to_cart', 'checkout_started', 'purchase_completed', 'purchase', 'checkout_step_completed'].includes(event.eventName);
+  const isCommerce = ['add_to_cart', 'begin_checkout', 'checkout_started', 'purchase_completed', 'purchase', 'checkout_step_completed'].includes(event.eventName);
   const isCrash = ['iframe_crash', 'iframe_stuck', 'playcanvas_crash'].includes(event.eventName);
 
   let badgeColor = 'bg-slate-100 text-slate-700 border-slate-200';
@@ -227,10 +227,10 @@ const EventTimelineCard = ({ event, formatDateTime }) => {
       )}
 
       {/* Commerce Details */}
-      {isCommerce && (Number(p.value) > 0 || p.order_ref || p.package) && (
+      {isCommerce && (Number(p.value) > 0 || p.order_ref || p.transaction_id || p.package) && (
         <div className="mt-2 bg-emerald-50 border border-emerald-100 p-2.5 rounded-xl text-xs flex justify-between items-center">
           <div className="flex items-center gap-2 text-slate-600">
-            {p.order_ref && <span className="font-medium">Ref: <strong className="text-slate-800 font-mono">{p.order_ref}</strong></span>}
+            {(p.order_number || p.transaction_id || p.order_ref) && <span className="font-medium">Order: <strong className="text-slate-800 font-mono">#{p.order_number || p.transaction_id || p.order_ref}</strong></span>}
             {p.package && <span className="text-emerald-800 font-semibold capitalize">({p.package})</span>}
           </div>
           {Number(p.value) > 0 && (
@@ -260,7 +260,30 @@ const EventTimelineCard = ({ event, formatDateTime }) => {
 const isHidden3DCrashEvent = (event) =>
   ['iframe_crash', 'iframe_stuck', 'playcanvas_crash'].includes(event.eventName);
 
-const VisitorOverviewTab = ({ data, formatDate, formatDateTime }) => {
+const parseOrderValue = (val) => {
+  if (val === null || val === undefined) return 0;
+  if (typeof val === 'object') {
+    if (val.d && Array.isArray(val.d)) {
+      const sign = val.s || 1;
+      const digits = val.d.join('');
+      const exp = val.e !== undefined ? val.e - digits.length + 1 : 0;
+      return sign * Number(digits) * Math.pow(10, exp);
+    }
+    return Number(val.value) || 0;
+  }
+  return Number(val) || 0;
+};
+
+const JOURNEY_STATUS = {
+  purchased: { label: 'Paid order', chip: 'bg-emerald-100 text-emerald-800 border-emerald-200', ring: 'border-emerald-400 ring-emerald-100' },
+  checkout_started: { label: 'Checkout, not paid', chip: 'bg-sky-100 text-sky-800 border-sky-200', ring: 'border-sky-400 ring-sky-100' },
+  completed: { label: 'Designed, no checkout', chip: 'bg-teal-100 text-teal-800 border-teal-200', ring: 'border-teal-400 ring-teal-100' },
+  abandoned: { label: 'Left configurator', chip: 'bg-amber-100 text-amber-800 border-amber-200', ring: 'border-amber-400 ring-amber-100' },
+  browsing: { label: 'Browsing', chip: 'bg-slate-100 text-slate-700 border-slate-200', ring: 'border-slate-400 ring-slate-100' },
+};
+
+// Older visitors were tracked before per-design history existed: build one journey from the snapshot.
+const legacyJourney = (data) => {
   const stepTracking = data.stepTracking;
   const events = data.events && !Array.isArray(data.events) ? Object.values(data.events) : (data.events || []);
   const stepViews = events.filter(e => e.eventName === 'configurator_step_view');
@@ -268,93 +291,193 @@ const VisitorOverviewTab = ({ data, formatDate, formatDateTime }) => {
   const checkoutEvent = events.find(e => e.eventName === 'checkout_started' || e.eventName === 'add_to_cart');
   const purchaseEvent = events.find(e => e.eventName === 'purchase_completed' || e.eventName === 'purchase');
   const isConfigCompleted = events.some(e => e.eventName === 'configurator_completed');
+  const hasPurchased = Boolean((Array.isArray(data.orders) && data.orders.some(o => o.status === 'purchased')) || purchaseEvent);
+  if (!events.length && !hasPurchased) return null;
 
-  // Real purchase only if order is paid/purchased
-  const hasPurchased = Boolean(
-    (Array.isArray(data.orders) && data.orders.some(o => o.status === 'purchased')) ||
-    purchaseEvent
-  );
-  const isCheckedOut = Boolean((checkoutEvent || stepTracking?.checkedOut) && !hasPurchased);
-
-  // Extract visited steps
-  let visitedStepsList = [];
+  const vSet = new Set();
   if (Array.isArray(stepTracking?.visitedSteps) && stepTracking.visitedSteps.length > 0) {
-    visitedStepsList = stepTracking.visitedSteps;
+    stepTracking.visitedSteps.forEach(s => vSet.add(normalizeStepName(s)));
   } else {
-    const vSet = new Set();
     events.forEach(e => {
-      if (Array.isArray(e.eventParams?.visited_steps)) {
-        e.eventParams.visited_steps.forEach(s => vSet.add(s));
-      } else if (e.eventParams?.step_name) {
-        vSet.add(e.eventParams.step_name);
-      }
+      if (Array.isArray(e.eventParams?.visited_steps)) e.eventParams.visited_steps.forEach(s => vSet.add(normalizeStepName(s)));
+      else if (e.eventParams?.step_name) vSet.add(normalizeStepName(e.eventParams.step_name));
     });
-    visitedStepsList = Array.from(vSet);
   }
-
-  // Extract skipped steps
-  let skippedStepsList = [];
-  if (Array.isArray(stepTracking?.skippedSteps) && stepTracking.skippedSteps.length > 0) {
-    skippedStepsList = stepTracking.skippedSteps;
-  } else {
-    const sSet = new Set();
-    events.forEach(e => {
-      if (Array.isArray(e.eventParams?.skipped_steps)) {
-        e.eventParams.skipped_steps.forEach(s => sSet.add(s));
-      }
-    });
-    skippedStepsList = Array.from(sSet);
-  }
-
-  // Normalize step sets for robust matching
-  const visitedNormalized = new Set(visitedStepsList.map(s => normalizeStepName(s)));
-  const skippedNormalized = new Set(skippedStepsList.map(s => normalizeStepName(s)));
-
-  const stepStatusList = CONFIGURATOR_STEPS.map(step => {
-    const isVisited = visitedNormalized.has(step.name) || step.aliases?.some(a => visitedNormalized.has(a));
-    const isSkipped = !isVisited;
-    return {
-      ...step,
-      isVisited,
-      isSkipped,
-    };
-  });
-
-  const actualSkippedSteps = stepStatusList.filter(s => s.isSkipped);
-  const visitedCount = stepStatusList.filter(s => s.isVisited).length || visitedNormalized.size || visitedStepsList.length;
-  let maxPct = stepTracking?.percentage;
-  if (typeof maxPct !== 'number' || maxPct === 0) {
-    maxPct = hasPurchased ? 100 : (visitedCount >= 9 ? 100 : visitedCount * 11);
-  }
-  if (!hasPurchased && visitedCount < 9 && maxPct === 100) {
-    maxPct = visitedCount * 11;
-  }
-
-  let totalConfigTime = 0;
-  if (abandonEvent?.eventParams?.total_time_spent) {
-    totalConfigTime = abandonEvent.eventParams.total_time_spent;
-  } else if (stepViews.length > 0 && stepViews[0].eventParams?.total_time_spent) {
-    totalConfigTime = stepViews[0].eventParams.total_time_spent;
-  }
-
-  const lastStep = stepTracking?.lastStepVisited || abandonEvent?.eventParams?.last_step || (stepViews.length > 0 ? stepViews[0].eventParams?.step_name : null);
-
-  const parseOrderValue = (val) => {
-    if (val === null || val === undefined) return 0;
-    if (typeof val === 'object') {
-      if (val.d && Array.isArray(val.d)) {
-        const sign = val.s || 1;
-        const digits = val.d.join('');
-        const exp = val.e !== undefined ? val.e - digits.length + 1 : 0;
-        return sign * Number(digits) * Math.pow(10, exp);
-      }
-      return Number(val.value) || 0;
-    }
-    return Number(val) || 0;
+  const totalConfigTime = abandonEvent?.eventParams?.total_time_spent || stepViews[0]?.eventParams?.total_time_spent || 0;
+  const firstOrder = uniquePurchasedOrders(data.orders || [])[0];
+  return {
+    designId: 'legacy',
+    status: hasPurchased ? 'purchased' : (checkoutEvent || stepTracking?.checkedOut) ? 'checkout_started' : isConfigCompleted ? 'completed' : abandonEvent ? 'abandoned' : 'browsing',
+    educationType: data.educationType,
+    packageType: data.packagePreference,
+    startedAt: data.firstVisitAt,
+    lastActivityAt: data.lastVisitAt,
+    purchasedAt: firstOrder?.createdAt || null,
+    visitedSteps: [...vSet],
+    percentage: hasPurchased ? 100 : stepTracking?.percentage,
+    lastStep: stepTracking?.lastStepVisited || abandonEvent?.eventParams?.last_step || stepViews[0]?.eventParams?.step_name || null,
+    totalTimeSpent: totalConfigTime,
+    order: firstOrder ? { orderNumber: orderNumber(firstOrder), value: parseOrderValue(firstOrder.value), currency: firstOrder.currency } : null,
+    events,
+    legacy: true,
   };
+};
 
+const visitorJourneys = (data) => {
+  if (Array.isArray(data?.journeys) && data.journeys.length > 0) return data.journeys;
+  const legacy = data ? legacyJourney(data) : null;
+  return legacy ? [legacy] : [];
+};
+
+const JourneySelector = ({ journeys, selected, onSelect, formatDateTime }) => {
+  if (journeys.length === 0) return null;
+  const paidCount = journeys.filter(j => j.status === 'purchased').length;
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between">
+        <h3 className="font-bold text-slate-800 text-sm">Visits &amp; plans explored ({journeys.length})</h3>
+        <span className="text-[11px] font-semibold text-slate-500">
+          {paidCount > 0 ? `${paidCount} paid · ` : ''}{journeys.length - paidCount} without order
+        </span>
+      </div>
+      <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
+        {journeys.map((j, i) => {
+          const st = JOURNEY_STATUS[j.status] || JOURNEY_STATUS.browsing;
+          const active = i === selected;
+          return (
+            <button
+              key={j.designId + i}
+              onClick={() => onSelect(i)}
+              className={`shrink-0 w-48 text-left p-3 rounded-xl border bg-white transition-all ${active ? `${st.ring} ring-4 shadow-sm` : 'border-slate-200 hover:border-slate-300'}`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-extrabold text-slate-400">#{i + 1}</span>
+                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${st.chip}`}>{st.label}</span>
+              </div>
+              <p className="mt-1.5 text-xs font-bold text-slate-800 truncate">
+                {formatEducation(j.educationType)} · <span className="capitalize">{j.packageType || 'no package'}</span>
+              </p>
+              {j.order ? (
+                <p className="text-[11px] font-bold text-emerald-700 truncate">
+                  {j.order.orderNumber ? `#${String(j.order.orderNumber).replace(/^#/, '')}` : 'Order'} · {Number(j.order.value || 0).toLocaleString()} {j.order.currency || 'DKK'}
+                </p>
+              ) : (
+                <p className="text-[11px] font-semibold text-slate-500">{(j.visitedSteps || []).length}/9 pages · {j.percentage ?? 0}%</p>
+              )}
+              <p className="text-[10px] text-slate-400 mt-0.5">{formatDateTime(j.purchasedAt || j.lastActivityAt)}</p>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
+const JourneyCard = ({ journey }) => {
+  const visitedNormalized = new Set((journey.visitedSteps || []).map(normalizeStepName));
+  const stepStatusList = CONFIGURATOR_STEPS.map(step => ({
+    ...step,
+    isVisited: visitedNormalized.has(step.name) || step.aliases.some(a => visitedNormalized.has(a)),
+  }));
+  const skipped = stepStatusList.filter(s => !s.isVisited);
+  const visitedCount = stepStatusList.length - skipped.length;
+  const hasPurchased = journey.status === 'purchased';
+  const pct = hasPurchased ? 100 : (typeof journey.percentage === 'number' ? journey.percentage : Math.min(100, Math.round(visitedCount / 9 * 100)));
+  const st = JOURNEY_STATUS[journey.status] || JOURNEY_STATUS.browsing;
+
+  const banner = {
+    purchased: { cls: 'from-emerald-500 to-teal-600', icon: ShoppingBag, text: journey.order?.orderNumber ? `Paid · Order #${String(journey.order.orderNumber).replace(/^#/, '')}` : 'Order purchased & paid' },
+    checkout_started: { cls: 'from-sky-500 to-indigo-600', icon: CreditCard, text: 'Reached checkout, payment not completed' },
+    completed: { cls: 'from-teal-500 to-emerald-600', icon: CheckCircle, text: 'Finished the design, did not check out' },
+    abandoned: { cls: 'from-amber-500 to-orange-500', icon: AlertCircle, text: `Left at ${journey.lastStep || 'unknown step'}` },
+  }[journey.status];
+
+  return (
+    <div className="p-5 rounded-2xl bg-gradient-to-br from-slate-50 to-sky-50/40 border border-sky-100 shadow-sm space-y-4">
+      <div className="flex items-center justify-between flex-wrap gap-2">
+        <div className="flex items-center gap-2">
+          <Layers className="w-5 h-5 text-sky-600" />
+          <h3 className="font-bold text-slate-800 text-sm">Configurator journey</h3>
+        </div>
+        <span className={`font-bold px-3 py-1 rounded-full text-xs border ${st.chip}`}>{st.label}</span>
+      </div>
+
+      <div className="space-y-1.5">
+        <div className="flex justify-between text-xs font-bold text-slate-600">
+          <span>Funnel progress</span>
+          <span className="text-sky-600 font-extrabold">{pct}%</span>
+        </div>
+        <div className="h-2.5 bg-slate-200/70 rounded-full overflow-hidden p-0.5">
+          <div className="h-full rounded-full transition-all duration-700 bg-gradient-to-r from-sky-500 to-emerald-500" style={{ width: `${Math.max(pct, 5)}%` }} />
+        </div>
+      </div>
+
+      {banner && (
+        <div className={`p-3 rounded-xl bg-gradient-to-r ${banner.cls} text-white flex items-center justify-between shadow-sm`}>
+          <div className="flex items-center gap-2">
+            <banner.icon className="w-4 h-4 shrink-0" />
+            <span className="text-xs font-bold">{banner.text}</span>
+          </div>
+          <span className="text-xs font-bold bg-white/20 px-2 py-0.5 rounded">
+            {hasPurchased && journey.order ? `${Number(journey.order.value || 0).toLocaleString()} ${journey.order.currency || 'DKK'}` : `${visitedCount} of 9 pages`}
+          </span>
+        </div>
+      )}
+
+      <div className="space-y-2 pt-1">
+        <div className="flex items-center justify-between text-xs font-bold text-slate-600">
+          <span>Configurator pages</span>
+          <span className="text-slate-400 font-medium">{visitedCount} visited · {skipped.length} skipped</span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          {stepStatusList.map(step => step.isVisited ? (
+            <div key={step.id} className="p-2.5 rounded-xl border border-emerald-200 bg-emerald-50/80 flex items-center gap-2 min-w-0">
+              <div className="w-5 h-5 rounded-full bg-emerald-500 text-white flex items-center justify-center text-[10px] font-bold shrink-0">✓</div>
+              <span className="text-xs font-bold text-emerald-950 truncate">{step.id}. {step.label}</span>
+            </div>
+          ) : (
+            <div key={step.id} className="p-2.5 rounded-xl border border-amber-200 bg-amber-50/70 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-5 h-5 rounded-full bg-amber-400 text-white flex items-center justify-center text-[10px] font-bold shrink-0">↷</div>
+                <span className="text-xs font-bold text-amber-950 truncate">{step.id}. {step.label}</span>
+              </div>
+              <span className="text-[10px] font-extrabold text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded shrink-0">Skipped</span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+        <div className="p-2.5 bg-white rounded-xl border border-slate-100">
+          <span className="text-[10px] font-bold text-slate-400 uppercase block">Time spent</span>
+          <span className="text-xs font-extrabold text-slate-700">{journey.totalTimeSpent || 0}s</span>
+        </div>
+        <div className="p-2.5 bg-white rounded-xl border border-slate-100">
+          <span className="text-[10px] font-bold text-slate-400 uppercase block">Last step</span>
+          <span className="text-xs font-extrabold text-slate-700 truncate block">{journey.lastStep || 'None'}</span>
+        </div>
+        <div className="p-2.5 bg-white rounded-xl border border-slate-100">
+          <span className="text-[10px] font-bold text-slate-400 uppercase block">Education</span>
+          <span className="text-xs font-extrabold text-slate-700 truncate block">{formatEducation(journey.educationType)}</span>
+        </div>
+        <div className="p-2.5 bg-white rounded-xl border border-slate-100">
+          <span className="text-[10px] font-bold text-slate-400 uppercase block">Package</span>
+          <span className="text-xs font-extrabold text-slate-700 capitalize truncate block">{journey.packageType || '—'}</span>
+        </div>
+      </div>
+
+      {skipped.length > 0 && (
+        <div className="p-2.5 bg-amber-50 rounded-xl border border-amber-100 text-xs text-amber-800">
+          <span className="font-bold">Skipped pages:</span> {skipped.map(s => s.label).join(', ')}
+        </div>
+      )}
+    </div>
+  );
+};
+
+const VisitorOverviewTab = ({ data, journeys, selectedJourney, onSelectJourney, formatDate, formatDateTime }) => {
+  const journey = journeys[selectedJourney] || journeys[0];
   const purchasedOrders = uniquePurchasedOrders(Array.isArray(data.orders) ? data.orders : []);
-
   const totalSpentAmount = purchasedOrders.reduce((sum, o) => sum + parseOrderValue(o.value), 0);
   const currency = purchasedOrders[0]?.currency || data.orders?.[0]?.currency || 'DKK';
 
@@ -370,7 +493,7 @@ const VisitorOverviewTab = ({ data, formatDate, formatDateTime }) => {
               </div>
               <div className="min-w-0">
                 <span className="font-bold text-slate-900 text-sm block truncate">{data.name || 'Anonymous Visitor'}</span>
-                <span className="text-[10px] text-slate-400 font-medium">Verified Customer</span>
+                <span className="text-[10px] text-slate-400 font-medium">{purchasedOrders.length > 0 ? 'Customer' : 'Lead'}</span>
               </div>
             </div>
 
@@ -397,202 +520,27 @@ const VisitorOverviewTab = ({ data, formatDate, formatDateTime }) => {
           </div>
         )}
 
-        {/* Key Metrics Grid */}
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
           <div className="p-3 bg-slate-50/90 rounded-xl border border-slate-100">
             <span className="text-[10px] font-bold text-slate-400 uppercase block mb-1">Education</span>
-            {data.educationType ? (
-              <span className={`text-xs font-bold text-slate-700 block truncate`}>
-                {formatEducation(data.educationType)}
-              </span>
-            ) : (
-              <span className="text-xs font-bold text-slate-400">—</span>
-            )}
+            <span className="text-xs font-bold text-slate-700 block truncate">{data.educationType ? formatEducation(data.educationType) : '—'}</span>
           </div>
-
           <div className="p-3 bg-slate-50/90 rounded-xl border border-slate-100">
             <span className="text-[10px] font-bold text-slate-400 uppercase block mb-1">Package</span>
-            {data.packagePreference ? (
-              <span className={`text-xs font-bold text-slate-700 block truncate`}>
-                {data.packagePreference}
-              </span>
-            ) : (
-              <span className="text-xs font-bold text-slate-400">—</span>
-            )}
+            <span className="text-xs font-bold text-slate-700 block truncate capitalize">{data.packagePreference || '—'}</span>
           </div>
-
           <div className="p-3 bg-slate-50/90 rounded-xl border border-slate-100">
             <span className="text-[10px] font-bold text-slate-400 uppercase block mb-1">School</span>
-            <span className="text-xs font-bold text-slate-700 block truncate" title={data.school || '—'}>
-              {data.school || '—'}
-            </span>
+            <span className="text-xs font-bold text-slate-700 block truncate" title={data.school || '—'}>{data.school || '—'}</span>
           </div>
         </div>
       </div>
 
-      {/* 2. Configurator Activity & Journey Intelligence Card */}
-      <div className="p-5 rounded-2xl bg-gradient-to-br from-slate-50 to-sky-50/40 border border-sky-100 shadow-sm space-y-4">
-        <div className="flex items-center justify-between flex-wrap gap-2">
-          <div className="flex items-center gap-2">
-            <Layers className="w-5 h-5 text-sky-600" />
-            <h3 className="font-bold text-slate-800 text-sm">Configurator Activity & Journey</h3>
-          </div>
-          <span className={`badge font-bold px-3 py-1 rounded-full text-xs ${hasPurchased
-            ? 'badge-green'
-            : isCheckedOut
-              ? 'bg-sky-100 text-sky-800 border border-sky-200'
-              : isConfigCompleted
-                ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                : abandonEvent
-                  ? 'bg-amber-100 text-amber-800'
-                  : 'bg-slate-100 text-slate-800'
-            }`}>
-            {hasPurchased
-              ? 'Order Paid & Completed'
-              : isCheckedOut
-                ? `Checkout Started (${visitedCount}/9 Pages)`
-                : isConfigCompleted
-                  ? `Configurator Completed (${visitedCount}/9 Pages)`
-                  : abandonEvent
-                    ? `Left at ${lastStep || 'Step'} (${maxPct}% Activity)`
-                    : `${maxPct}% Activity Reached (${visitedCount}/9 Pages)`}
-          </span>
-        </div>
-
-        {/* Progress Bar */}
-        <div className="space-y-1.5">
-          <div className="flex justify-between text-xs font-bold text-slate-600">
-            <span>Funnel Progress </span>
-            <span className="text-sky-600 font-extrabold">{maxPct}%</span>
-          </div>
-          <div className="h-2.5 bg-slate-200/70 rounded-full overflow-hidden p-0.5">
-            <div
-              className="h-full rounded-full transition-all duration-700 bg-gradient-to-r from-sky-500 to-emerald-500"
-              style={{ width: `${Math.max(maxPct, 5)}%` }}
-            />
-          </div>
-        </div>
-
-        {/* Status Banner */}
-        {hasPurchased ? (
-          <div className="p-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 text-white flex items-center justify-between shadow-sm">
-            <div className="flex items-center gap-2">
-              <ShoppingBag className="w-4 h-4 shrink-0" />
-              <span className="text-xs font-bold">Order Purchased & Paid</span>
-            </div>
-            <span className="text-xs font-bold bg-white/20 px-2 py-0.5 rounded">
-              9 of 9 Visited (100%)
-            </span>
-          </div>
-        ) : isCheckedOut ? (
-          <div className="p-3 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 text-white flex items-center justify-between shadow-sm">
-            <div className="flex items-center gap-2">
-              <CreditCard className="w-4 h-4 shrink-0" />
-              <span className="text-xs font-bold">Checkout Started (Payment Pending)</span>
-            </div>
-            <span className="text-xs font-bold bg-white/20 px-2 py-0.5 rounded">
-              {visitedCount} of 9 Visited ({maxPct}%)
-            </span>
-          </div>
-        ) : isConfigCompleted ? (
-          <div className="p-3 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-600 text-white flex items-center justify-between shadow-sm">
-            <div className="flex items-center gap-2">
-              <CheckCircle className="w-4 h-4 shrink-0" />
-              <span className="text-xs font-bold">Configurator Completed</span>
-            </div>
-            <span className="text-xs font-bold bg-white/20 px-2 py-0.5 rounded">
-              {visitedCount} of 9 Visited ({maxPct}%)
-            </span>
-          </div>
-        ) : null}
-
-        {/* 9 Configurator Pages Grid */}
-        <div className="space-y-2 pt-1">
-          <div className="flex items-center justify-between text-xs font-bold text-slate-600">
-            <span>9 Step-by-Step Pages Breakdown</span>
-            <span className="text-slate-400 font-medium">11% per page</span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            {stepStatusList.map((step) => {
-              if (step.isVisited) {
-                return (
-                  <div key={step.id} className="p-2.5 rounded-xl border border-emerald-200 bg-emerald-50/80 flex items-center justify-between">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <div className="w-5 h-5 rounded-full bg-emerald-500 text-white flex items-center justify-center text-[10px] font-bold shrink-0">
-                        ✓
-                      </div>
-                      <span className="text-xs font-bold text-emerald-950 truncate">
-                        {step.id}. {step.label}
-                      </span>
-                    </div>
-                  </div>
-                );
-              } else if (step.isSkipped) {
-                return (
-                  <div key={step.id} className="p-2.5 rounded-xl border border-amber-200 bg-amber-50/70 flex items-center justify-between">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <div className="w-5 h-5 rounded-full bg-amber-400 text-white flex items-center justify-center text-[10px] font-bold shrink-0">
-                        ↷
-                      </div>
-                      <span className="text-xs font-bold text-amber-950 truncate">
-                        {step.id}. {step.label}
-                      </span>
-                    </div>
-                    <span className="text-[10px] font-extrabold text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded shrink-0">
-                      Skipped
-                    </span>
-                  </div>
-                );
-              } else {
-                return (
-                  <div key={step.id} className="p-2.5 rounded-xl border border-slate-200 bg-white/70 flex items-center justify-between opacity-55">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <div className="w-5 h-5 rounded-full bg-slate-200 text-slate-500 flex items-center justify-center text-[10px] font-bold shrink-0">
-                        {step.id}
-                      </div>
-                      <span className="text-xs font-medium text-slate-600 truncate">
-                        {step.label}
-                      </span>
-                    </div>
-                    <span className="text-[10px] font-medium text-slate-400 shrink-0">
-                      —
-                    </span>
-                  </div>
-                );
-              }
-            })}
-          </div>
-        </div>
-
-        {/* Journey Stats */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
-          <div className="p-2.5 bg-white rounded-xl border border-slate-100">
-            <span className="text-[10px] font-bold text-slate-400 uppercase block">Time Spent</span>
-            <span className="text-xs font-extrabold text-slate-700">{totalConfigTime}s</span>
-          </div>
-          <div className="p-2.5 bg-white rounded-xl border border-slate-100">
-            <span className="text-[10px] font-bold text-slate-400 uppercase block">Last Step</span>
-            <span className="text-xs font-extrabold text-slate-700 truncate block">{lastStep || 'None'}</span>
-          </div>
-          <div className="p-2.5 bg-white rounded-xl border border-slate-100">
-            <span className="text-[10px] font-bold text-slate-400 uppercase block">Pages Visited</span>
-            <span className="text-xs font-extrabold text-emerald-600">{visitedCount} / 9</span>
-          </div>
-          <div className="p-2.5 bg-white rounded-xl border border-slate-100">
-            <span className="text-[10px] font-bold text-slate-400 uppercase block">Skipped</span>
-            <span className={`text-xs font-extrabold ${actualSkippedSteps.length > 0 ? 'text-amber-600' : 'text-slate-700'}`}>
-              {actualSkippedSteps.length > 0 ? `${actualSkippedSteps.length} Steps` : '0 Steps'}
-            </span>
-          </div>
-        </div>
-
-        {actualSkippedSteps.length > 0 && (
-          <div className="p-2.5 bg-amber-50 rounded-xl border border-amber-100 text-xs text-amber-800">
-            <span className="font-bold">Skipped Pages:</span> {actualSkippedSteps.map(s => s.label).join(', ')}
-          </div>
-        )}
-      </div>
+      {/* 2. Every visit / plan the visitor explored; paid ones first */}
+      <JourneySelector journeys={journeys} selected={selectedJourney} onSelect={onSelectJourney} formatDateTime={formatDateTime} />
+      {journey ? <JourneyCard journey={journey} /> : (
+        <div className="p-5 rounded-2xl border border-dashed border-slate-200 text-center text-xs text-slate-400">No configurator activity yet.</div>
+      )}
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         <div className="p-4 rounded-xl bg-slate-50 border border-slate-100">
@@ -609,9 +557,7 @@ const VisitorOverviewTab = ({ data, formatDate, formatDateTime }) => {
         </div>
         <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-100">
           <p className="text-xs font-bold text-emerald-600 uppercase">Total Spent</p>
-          <p className="text-sm font-extrabold text-emerald-700 mt-1">
-            {totalSpentAmount.toLocaleString()} {currency}
-          </p>
+          <p className="text-sm font-extrabold text-emerald-700 mt-1">{totalSpentAmount.toLocaleString()} {currency}</p>
         </div>
       </div>
 
@@ -624,21 +570,18 @@ const VisitorOverviewTab = ({ data, formatDate, formatDateTime }) => {
             </span>
           </div>
           <div className="space-y-3">
-            {purchasedOrders.map(order => {
-              const formattedValue = parseOrderValue(order.value);
-              return (
-                <div key={order.id} className="p-4 rounded-xl border border-slate-200 flex justify-between items-center bg-white">
-                  <div>
-                    <p className="font-bold text-slate-800">{orderLabel(order)}</p>
-                    <p className="text-xs text-slate-500">{formatDateTime(order.createdAt)}</p>
-                  </div>
-                  <div className="text-right">
-                    <p className="font-bold text-emerald-600">{Number(formattedValue).toLocaleString()} {order.currency || currency}</p>
-                    <span className="text-[10px] uppercase font-bold px-2 py-1 rounded bg-emerald-100 text-emerald-700">{order.status}</span>
-                  </div>
+            {purchasedOrders.map((order, i) => (
+              <div key={order.id} className="p-4 rounded-xl border border-slate-200 flex justify-between items-center bg-white">
+                <div>
+                  <p className="font-bold text-slate-800 font-mono">{orderLabel(order)}</p>
+                  <p className="text-xs text-slate-500">{formatDateTime(order.createdAt)}{i === 0 && purchasedOrders.length > 1 ? ' · first order' : ''}</p>
                 </div>
-              );
-            })}
+                <div className="text-right">
+                  <p className="font-bold text-emerald-600">{parseOrderValue(order.value).toLocaleString()} {order.currency || currency}</p>
+                  <span className="text-[10px] uppercase font-bold px-2 py-1 rounded bg-emerald-100 text-emerald-700">{order.status}</span>
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       )}
@@ -653,8 +596,11 @@ const VisitorDetailPanel = ({ visitorId, onClose }) => {
     enabled: !!visitorId,
   });
 
-  const { formatDate, formatDateTime, t } = useI18n();
+  const { formatDate, formatDateTime } = useI18n();
   const [activeTab, setActiveTab] = useState('overview');
+  const [selectedJourney, setSelectedJourney] = useState(0);
+  const journeys = visitorJourneys(data);
+  const journeyIndex = Math.min(selectedJourney, Math.max(journeys.length - 1, 0));
 
   const handlePlayRecording = (id) => {
     window.open(`/replay/${id}`, '_blank');
@@ -715,19 +661,22 @@ const VisitorDetailPanel = ({ visitorId, onClose }) => {
 
             <div className="flex-1 overflow-y-auto p-6">
               {activeTab === 'overview' && (
-                <VisitorOverviewTab data={data} formatDate={formatDate} formatDateTime={formatDateTime} />
+                <VisitorOverviewTab data={data} journeys={journeys} selectedJourney={journeyIndex} onSelectJourney={setSelectedJourney} formatDate={formatDate} formatDateTime={formatDateTime} />
               )}
 
               {activeTab === 'timeline' && (
-                <div className="animate-fade-in relative pl-4 border-l-2 border-slate-200 space-y-4">
-                  {(Array.isArray(data.events) ? data.events : Object.values(data.events || {}))
-                    .filter(event => !isHidden3DCrashEvent(event))
-                    .map(event => (
-                    <div key={event.id} className="relative">
-                      <div className="absolute -left-[21px] top-4 w-3 h-3 rounded-full bg-sky-500 ring-4 ring-white" />
-                      <EventTimelineCard event={event} formatDateTime={formatDateTime} />
-                    </div>
-                  ))}
+                <div className="animate-fade-in space-y-4">
+                  <JourneySelector journeys={journeys} selected={journeyIndex} onSelect={setSelectedJourney} formatDateTime={formatDateTime} />
+                  <div className="relative pl-4 border-l-2 border-slate-200 space-y-4">
+                    {(journeys[journeyIndex]?.events || (Array.isArray(data.events) ? data.events : Object.values(data.events || {})))
+                      .filter(event => !isHidden3DCrashEvent(event))
+                      .map((event, i) => (
+                      <div key={event.id || i} className="relative">
+                        <div className="absolute -left-[21px] top-4 w-3 h-3 rounded-full bg-sky-500 ring-4 ring-white" />
+                        <EventTimelineCard event={event} formatDateTime={formatDateTime} />
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
 
@@ -788,7 +737,7 @@ export default function VisitorsPage() {
   const { data, isLoading } = useQuery({
     queryKey: ['visitors', page, search, eduFilter],
     queryFn: () => getVisitors(page, 20, search, eduFilter),
-    keepPreviousData: true,
+    placeholderData: keepPreviousData,
   });
 
   const { formatDate } = useI18n();
@@ -943,7 +892,7 @@ export default function VisitorsPage() {
 
       </div>
 
-      <VisitorDetailPanel visitorId={selectedVisitorId} onClose={closePanel} />
+      <VisitorDetailPanel key={selectedVisitorId || 'none'} visitorId={selectedVisitorId} onClose={closePanel} />
     </div>
   );
 }

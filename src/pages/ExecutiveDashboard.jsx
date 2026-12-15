@@ -7,7 +7,7 @@ import {
   Users, ShoppingBag, TrendingUp, DollarSign,
   ArrowUpRight, Activity
 } from 'lucide-react';
-import { AreaChart, Area, ResponsiveContainer, BarChart, Bar, Tooltip, XAxis } from 'recharts';
+import { AreaChart, Area, ResponsiveContainer, BarChart, Bar, Tooltip, XAxis, YAxis, CartesianGrid } from 'recharts';
 import { Link } from 'react-router-dom';
 
 const KpiCard = ({ label, value, sub, color, icon: Icon, sparklineData, suffix = '', loading = false }) => {
@@ -60,6 +60,38 @@ const KpiCard = ({ label, value, sub, color, icon: Icon, sparklineData, suffix =
   );
 };
 
+// Package colors: validated categorical order (blue, orange, aqua, yellow), fixed per package.
+const PACKAGES = [
+  { key: 'Premium', color: '#257de0' },
+  { key: 'Luksus', color: '#f47230' },
+  { key: 'Standard', color: '#00b894' },
+  { key: 'Basic', color: '#f2a600' },
+];
+
+const shortDate = (iso) => {
+  const d = new Date(`${iso}T00:00:00`);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+};
+
+const PackageTooltip = ({ active, payload, label }) => {
+  if (!active || !payload?.length) return null;
+  const total = payload.reduce((sum, p) => sum + (Number(p.value) || 0), 0);
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-lg text-xs">
+      <p className="font-bold text-slate-800 mb-1">{shortDate(label)}</p>
+      {[...payload].reverse().map(p => (
+        <div key={p.dataKey} className="flex items-center justify-between gap-6">
+          <span className="flex items-center gap-1.5 text-slate-600"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: p.color }} />{p.dataKey}</span>
+          <span className="font-bold text-slate-800">{p.value}</span>
+        </div>
+      ))}
+      <div className="flex justify-between gap-6 mt-1 pt-1 border-t border-slate-100 font-bold text-slate-800">
+        <span>Total</span><span>{total}</span>
+      </div>
+    </div>
+  );
+};
+
 export default function ExecutiveDashboard() {
   const { from, to } = useDateRange();
   const { t } = useI18n();
@@ -87,21 +119,10 @@ export default function ExecutiveDashboard() {
     return { value: total };
   }) || [];
 
-  const pkgTrend = trendData?.trend?.map(d => ({
-    value: (Number(d.Premium) || 0) + (Number(d.Luksus) || 0) + (Number(d.Standard) || 0) + (Number(d.Basic) || 0)
-  })) || [];
 
-  const convTrend = visitorsTrend.map((d, i) => ({
-    value: data?.totalConversions ? Math.round((d.value / (data.totalVisitors || 1)) * data.totalConversions) : 0
-  }));
-
-  const crTrend = visitorsTrend.map((d, i) => ({
-    value: d.value > 0 ? (convTrend[i]?.value || 0) / d.value : 0
-  }));
-
-  const revenueTrend = visitorsTrend.map((d, i) => ({
-    value: data?.totalRevenue ? Math.round((d.value / (data.totalVisitors || 1)) * data.totalRevenue) : 0
-  }));
+  const packageDays = (trendData?.trend || []).slice(-14);
+  const packageTotals = PACKAGES.map(p => ({ ...p, total: packageDays.reduce((sum, d) => sum + (Number(d[p.key]) || 0), 0) }));
+  const packageGrandTotal = packageTotals.reduce((sum, p) => sum + p.total, 0);
 
   return (
     <div className="space-y-8 pb-10">
@@ -131,7 +152,6 @@ export default function ExecutiveDashboard() {
           sub={t('All-time generated revenue')}
           color="emerald"
           icon={DollarSign}
-          sparklineData={revenueTrend}
           loading={isLoading}
         />
         <KpiCard
@@ -149,7 +169,6 @@ export default function ExecutiveDashboard() {
           sub={t('Completed purchases')}
           color="green"
           icon={ShoppingBag}
-          sparklineData={convTrend}
           loading={isLoading}
         />
         <KpiCard
@@ -158,7 +177,6 @@ export default function ExecutiveDashboard() {
           sub={t('Visitors → purchasers')}
           color="purple"
           icon={TrendingUp}
-          sparklineData={crTrend}
           loading={isLoading}
         />
       </div>
@@ -166,32 +184,55 @@ export default function ExecutiveDashboard() {
       {/* Quick Actions / Navigation */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         
-        {/* Heatmap/Activity Mock Widget */}
+        {/* Package interest per day */}
         <div className="card lg:col-span-2">
-          <div className="flex items-center justify-between mb-6">
+          <div className="flex items-start justify-between gap-4 mb-4 flex-wrap">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-rose-50 flex items-center justify-center">
-                <Activity className="w-5 h-5 text-rose-500" />
+              <div className="w-10 h-10 rounded-xl bg-sky-50 flex items-center justify-center">
+                <Activity className="w-5 h-5 text-sky-600" />
               </div>
               <div>
-                <h2 className="text-xl font-bold text-slate-800 brand-text">{t('Engagement Heatmap')}</h2>
-                <p className="text-xs text-slate-500 font-medium">{t('Activity density over time')}</p>
+                <h2 className="text-xl font-bold text-slate-800 brand-text">{t('New visitors per day, by package')}</h2>
+                <p className="text-xs text-slate-500 font-medium">{t('Which cap package new visitors chose: last 14 days with activity. Hover a bar for exact numbers.')}</p>
               </div>
             </div>
           </div>
-          <div className="h-64 flex flex-col justify-end">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={trendData?.trend?.slice(-14) || []}>
-                <Tooltip
-                  contentStyle={{ backgroundColor: 'var(--tooltip-bg)', borderColor: 'var(--tooltip-border)', borderRadius: '12px', color: 'var(--tooltip-text)', fontWeight: 'bold' }}
-                />
-                <XAxis dataKey="date" hide />
-                <Bar dataKey="Premium" stackId="a" fill="#0EA5E9" radius={[0,0,0,0]} />
-                <Bar dataKey="Luksus" stackId="a" fill="#10B981" radius={[0,0,0,0]} />
-                <Bar dataKey="Standard" stackId="a" fill="#7C3AED" radius={[0,0,0,0]} />
-                <Bar dataKey="Basic" stackId="a" fill="#F59E0B" radius={[4,4,0,0]} />
-              </BarChart>
-            </ResponsiveContainer>
+
+          {/* Legend with totals: identity never relies on color alone */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-4">
+            {packageTotals.map(p => (
+              <div key={p.key} className="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-100">
+                <span className="w-3 h-3 rounded-sm shrink-0" style={{ background: p.color }} />
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold text-slate-500">{p.key}</p>
+                  <p className="text-sm font-extrabold text-slate-800">
+                    {p.total.toLocaleString()}
+                    <span className="text-[11px] font-semibold text-slate-400 ml-1">
+                      {packageGrandTotal ? `${Math.round(p.total / packageGrandTotal * 100)}%` : ''}
+                    </span>
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="h-64">
+            {packageDays.length === 0 ? (
+              <div className="h-full flex items-center justify-center text-sm text-slate-400">{t('No visitor data for this period yet.')}</div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={packageDays} margin={{ top: 4, right: 4, left: -16, bottom: 0 }} barCategoryGap="25%">
+                  <CartesianGrid vertical={false} stroke="#e2e8f0" strokeDasharray="3 3" />
+                  <XAxis dataKey="date" tickFormatter={shortDate} tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} interval="preserveStartEnd" />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
+                  <Tooltip content={<PackageTooltip />} cursor={{ fill: 'rgba(148,163,184,0.12)' }} />
+                  {PACKAGES.map((p, i) => (
+                    <Bar key={p.key} dataKey={p.key} stackId="pkg" fill={p.color} stroke="#ffffff" strokeWidth={1}
+                      radius={i === PACKAGES.length - 1 ? [4, 4, 0, 0] : [0, 0, 0, 0]} />
+                  ))}
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
 
