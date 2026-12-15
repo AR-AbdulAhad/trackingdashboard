@@ -97,10 +97,12 @@ export const updateProfile = (payload) =>
     body: JSON.stringify(payload),
   });
 
-export const getVisitors = (page = 1, limit = 20, search = '', educationType = '') => {
+export const getVisitors = ({ page = 1, limit = 20, search = '', educationType = '', packageType = '', purchased = '' } = {}) => {
   const params = new URLSearchParams({ page, limit });
   if (search) params.set('search', search);
   if (educationType) params.set('educationType', educationType);
+  if (packageType) params.set('packageType', packageType);
+  if (purchased) params.set('purchased', purchased);
   return apiFetch(`/api/reports/visitors?${params}`);
 };
 

@@ -724,25 +724,53 @@ const VisitorDetailPanel = ({ visitorId, onClose }) => {
   );
 };
 
+const PAGE_SIZES = [10, 20, 50, 100];
+const PACKAGE_FILTERS = [
+  { value: '', label: 'All packages' },
+  { value: 'premium', label: 'Premium' },
+  { value: 'luksus', label: 'Luksus' },
+  { value: 'standard', label: 'Standard' },
+  { value: 'basic', label: 'Basic' },
+  { value: 'none', label: 'No package chosen' },
+];
+const ORDER_FILTERS = [
+  { value: '', label: 'All visitors' },
+  { value: 'yes', label: 'Purchased' },
+  { value: 'no', label: 'Not purchased' },
+];
+const selectCls = 'w-full min-w-0 px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 font-medium text-sm outline-none cursor-pointer focus:border-sky-500';
+
 export default function VisitorsPage() {
   const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(20);
   const [search, setSearch] = useState('');
   const [eduFilter, setEduFilter] = useState('');
+  const [pkgFilter, setPkgFilter] = useState('');
+  const [orderFilter, setOrderFilter] = useState('');
 
   const location = useLocation();
   const navigate = useNavigate();
   const queryParams = new URLSearchParams(location.search);
   const selectedVisitorId = queryParams.get('id');
 
-  const { data, isLoading } = useQuery({
-    queryKey: ['visitors', page, search, eduFilter],
-    queryFn: () => getVisitors(page, 20, search, eduFilter),
+  const { data, isLoading, isFetching } = useQuery({
+    queryKey: ['visitors', page, limit, search, eduFilter, pkgFilter, orderFilter],
+    queryFn: () => getVisitors({ page, limit, search, educationType: eduFilter, packageType: pkgFilter, purchased: orderFilter }),
     placeholderData: keepPreviousData,
   });
 
   const { formatDate } = useI18n();
-
   const closePanel = () => navigate('/visitors', { replace: true });
+
+  // Any filter change starts again at page 1.
+  const setFilter = setter => value => { setter(value); setPage(1); };
+  const hasFilters = Boolean(search || eduFilter || pkgFilter || orderFilter);
+  const clearFilters = () => { setSearch(''); setEduFilter(''); setPkgFilter(''); setOrderFilter(''); setPage(1); };
+
+  const total = data?.total ?? 0;
+  const pages = data?.pages ?? 1;
+  const firstRow = total === 0 ? 0 : (page - 1) * limit + 1;
+  const lastRow = Math.min(page * limit, total);
 
   return (
     <div className="animate-fade-in pb-10">
@@ -755,140 +783,178 @@ export default function VisitorsPage() {
       <div className="card h-full flex flex-col p-0 overflow-hidden">
 
         {/* Toolbar */}
-        <div className="p-4 md:p-6 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-4 bg-slate-50/50">
-          <div className="relative w-full md:max-w-md">
+        {/* Mobile: stacked. sm–lg: search row + 3 equal filters. xl: everything on one row. */}
+        <div className="p-4 md:p-6 border-b border-slate-200 grid grid-cols-1 sm:grid-cols-3 xl:grid-cols-[minmax(260px,1.6fr)_repeat(3,minmax(0,1fr))] gap-3 items-center bg-slate-50/50">
+          <div className="relative w-full sm:col-span-3 xl:col-span-1">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
             <input
               type="text"
-              placeholder="Search by ID or School..."
+              placeholder="Search name, email, ID or school..."
               value={search}
-              onChange={e => { setSearch(e.target.value); setPage(1); }}
+              onChange={e => setFilter(setSearch)(e.target.value)}
               className="w-full pl-9 pr-4 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-800 outline-none focus:border-sky-500 font-medium text-sm transition-all"
             />
           </div>
 
-          <div className="flex items-center gap-3">
-            <Filter className="w-4 h-4 text-slate-400" />
-            <select
-              value={eduFilter}
-              onChange={e => { setEduFilter(e.target.value); setPage(1); }}
-              className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 font-medium text-sm outline-none cursor-pointer"
-            >
-              <option value="">All Educations</option>
-              {EDUCATION_LIST.map((edu) => (
-                <option key={edu.value} value={edu.value}>
-                  {edu.label}
-                </option>
-              ))}
-            </select>
-          </div>
+          <select value={eduFilter} onChange={e => setFilter(setEduFilter)(e.target.value)} className={selectCls} aria-label="Education filter">
+            <option value="">All educations</option>
+            {EDUCATION_LIST.map(edu => <option key={edu.value} value={edu.value}>{edu.label}</option>)}
+          </select>
+          <select value={pkgFilter} onChange={e => setFilter(setPkgFilter)(e.target.value)} className={selectCls} aria-label="Package filter">
+            {PACKAGE_FILTERS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+          <select value={orderFilter} onChange={e => setFilter(setOrderFilter)(e.target.value)} className={selectCls} aria-label="Order filter">
+            {ORDER_FILTERS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+        </div>
+
+        {/* Result summary */}
+        <div className="px-4 md:px-6 py-2.5 border-b border-slate-100 flex items-center justify-between gap-3 text-xs font-semibold text-slate-500">
+          <span className="flex items-center gap-2 min-w-0">
+            <Filter className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <span className="truncate">
+              {isLoading ? 'Loading…' : `${total.toLocaleString()} visitor${total === 1 ? '' : 's'}${hasFilters ? ' match these filters' : ''}`}
+            </span>
+            {hasFilters && (
+              <button onClick={clearFilters} className="shrink-0 font-bold text-sky-600 hover:text-sky-800">Clear filters</button>
+            )}
+          </span>
+          {isFetching && !isLoading && <span className="text-sky-500 shrink-0">Updating…</span>}
         </div>
 
         {/* Table */}
         <div className="overflow-x-auto min-h-[500px]">
-          <table className="w-full text-left border-collapse">
+          <table className="w-full text-left border-collapse min-w-[900px]">
             <thead>
               <tr className="bg-slate-100 text-slate-500 text-xs uppercase tracking-wider font-bold">
                 <th className="p-4 font-bold">Visitor</th>
                 <th className="p-4 font-bold">Education</th>
                 <th className="p-4 font-bold">Package</th>
                 <th className="p-4 font-bold">Visits</th>
-                <th className="p-4 font-bold">Revenue</th>
+                <th className="p-4 font-bold">Orders</th>
                 <th className="p-4 font-bold">Last Active</th>
               </tr>
             </thead>
             <tbody>
               {isLoading ? (
                 <tr>
-                  <td colSpan="7" className="p-8 text-center">
+                  <td colSpan="6" className="p-8 text-center">
                     <div className="flex justify-center"><div className="w-6 h-6 border-2 border-sky-200 border-t-sky-500 rounded-full animate-spin" /></div>
                   </td>
                 </tr>
-              ) : data?.visitors?.length === 0 ? (
+              ) : !data?.visitors?.length ? (
                 <tr>
-                  <td colSpan="7" className="p-12 text-center text-slate-400">
+                  <td colSpan="6" className="p-12 text-center text-slate-400">
                     <Database className="w-12 h-12 mx-auto mb-3 opacity-20" />
-                    <p className="font-bold">No visitors found.</p>
+                    <p className="font-bold">{hasFilters ? 'No visitors match these filters.' : 'No visitors found.'}</p>
+                    {hasFilters && <button onClick={clearFilters} className="mt-2 text-sm font-bold text-sky-600">Clear filters</button>}
                   </td>
                 </tr>
               ) : (
-                data?.visitors?.map(v => (
-                  <tr
-                    key={v.visitorId}
-                    onClick={() => navigate(`/visitors?id=${v.visitorId}`)}
-                    className="border-b border-slate-100 hover:bg-slate-50 transition-colors cursor-pointer group"
-                  >
-                    <td className="p-4">
-                      <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-full bg-slate-200 flex items-center justify-center font-bold text-slate-600 group-hover:bg-sky-100 group-hover:text-sky-600 transition-colors">
-                          {v.visitorId.substring(0, 2).toUpperCase()}
-                        </div>
-                        <div className="flex flex-col">
-                          <div className="flex items-center gap-2">
-                            <span className="font-bold text-slate-800 text-sm max-w-full [240px] truncate">{v.visitorId}</span>
+                data.visitors.map(v => {
+                  const orderCount = v.orders?.length || 0;
+                  const contact = [v.email, v.phone].filter(Boolean).join(' • ');
+                  return (
+                    <tr
+                      key={v.visitorId}
+                      onClick={() => navigate(`/visitors?id=${v.visitorId}`)}
+                      className="border-b border-slate-100 hover:bg-slate-50 transition-colors cursor-pointer group"
+                    >
+                      <td className="p-4">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className={`w-10 h-10 shrink-0 rounded-full flex items-center justify-center font-bold transition-colors ${orderCount > 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600 group-hover:bg-sky-100 group-hover:text-sky-600'}`}>
+                            {(v.name || v.visitorId).substring(0, 2).toUpperCase()}
                           </div>
-                          <div className="flex flex-row mt-1">
-                            <span className="text-slate-500 text-xs ">{v.name} </span>{v.email ? <span className="text-slate-500 text-xs "> • {v.email}</span> : null}
+                          <div className="flex flex-col min-w-0">
+                            {/* Known customers lead with their name; anonymous visitors with their ID. */}
+                            {v.name ? (
+                              <>
+                                <span className="font-bold text-slate-800 text-sm truncate max-w-[320px]">{v.name}</span>
+                                {contact && <span className="text-slate-500 text-xs truncate max-w-[320px]">{contact}</span>}
+                                <span className="text-slate-400 text-[11px] font-mono truncate max-w-[320px]">{v.visitorId}</span>
+                              </>
+                            ) : (
+                              <>
+                                <span className="font-semibold text-slate-500 text-sm">Anonymous visitor</span>
+                                <span className="text-slate-400 text-[11px] font-mono truncate max-w-[320px]">{v.visitorId}</span>
+                              </>
+                            )}
+                            {v.school && <span className="text-slate-400 text-[11px] truncate max-w-[320px]">{v.school}</span>}
                           </div>
                         </div>
-                      </div>
-                    </td>
-                    <td className="p-4">
-                      {v.educationType ? (
-                        <span className={`badge ${eduBadgeMap[v.educationType] || eduBadgeMap[formatEducation(v.educationType)] || 'bg-slate-100 text-slate-700'}`}>
-                          {formatEducation(v.educationType)}
-                        </span>
-                      ) : <span className="text-slate-400 text-sm">—</span>}
-                    </td>
-                    <td className="p-4">
-                      {v.packagePreference ? (
-                        <span className={`badge border ${pkgBadgeMap[v.packagePreference] || 'bg-slate-100 text-slate-700 border-slate-200'}`}>
-                          {v.packagePreference.charAt(0).toUpperCase() + v.packagePreference.slice(1)}
-                        </span>
-                      ) : <span className="text-slate-400 text-sm">—</span>}
-                    </td>
-                    <td className="p-4 text-sm font-bold text-slate-700">{v.visitCount}</td>
-                    <td className="p-4">
-                      {v.totalSpent > 0 ? (
-                        <span className="badge badge-green font-bold flex items-center gap-1 w-max shadow-sm ">
-                          <ShoppingBag className="w-3.5 h-3.5" /> {v.totalSpent.toLocaleString()} {v.currency || 'DKK'}
-                        </span>
-                      ) : (
-                        <span className="text-slate-400 text-sm ">—</span>
-                      )}
-                    </td>
-                    <td className="p-4 text-xs font-medium text-slate-500">{formatDate(v.lastVisitAt)}</td>
-                  </tr>
-                ))
+                      </td>
+                      <td className="p-4">
+                        {v.educationType ? (
+                          <span className={`badge ${eduBadgeMap[v.educationType] || eduBadgeMap[formatEducation(v.educationType)] || 'bg-slate-100 text-slate-700'}`}>
+                            {formatEducation(v.educationType)}
+                          </span>
+                        ) : <span className="text-slate-400 text-sm">—</span>}
+                      </td>
+                      <td className="p-4">
+                        {v.packagePreference ? (
+                          <span className={`badge border ${pkgBadgeMap[v.packagePreference] || 'bg-slate-100 text-slate-700 border-slate-200'}`}>
+                            {v.packagePreference.charAt(0).toUpperCase() + v.packagePreference.slice(1)}
+                          </span>
+                        ) : <span className="text-slate-400 text-sm">—</span>}
+                      </td>
+                      <td className="p-4">
+                        <span className="text-sm font-bold text-slate-700">{v.visitCount}</span>
+                        {v.isReturning && v.visitCount > 1 && <span className="ml-1.5 text-[10px] font-bold text-sky-600 bg-sky-50 px-1.5 py-0.5 rounded">returning</span>}
+                      </td>
+                      <td className="p-4">
+                        {orderCount > 0 ? (
+                          <span className="badge badge-green font-bold flex items-center gap-1 w-max shadow-sm">
+                            <ShoppingBag className="w-3.5 h-3.5" />
+                            {orderCount > 1 ? `${orderCount} orders · ` : ''}{v.totalSpent.toLocaleString()} {v.currency || 'DKK'}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400 text-xs font-medium">No order</span>
+                        )}
+                      </td>
+                      <td className="p-4 text-xs font-medium text-slate-500 whitespace-nowrap">{formatDate(v.lastVisitAt)}</td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
 
         {/* Pagination */}
-        {data?.pages > 1 && (
-          <div className="p-4 border-t border-slate-200 flex items-center justify-between bg-slate-50">
-            <span className="text-sm font-medium text-slate-500">
-              Page <span className="font-bold text-slate-700">{data.page}</span> of {data.pages}
-            </span>
-            <div className="flex gap-2">
-              <button
-                disabled={page === 1}
-                onClick={() => setPage(p => p - 1)}
-                className="p-2 bg-white border border-slate-200 rounded-lg disabled:opacity-50 hover:bg-slate-50 transition-colors"
+        <div className="p-4 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50">
+          <div className="flex items-center gap-x-4 gap-y-2 flex-wrap text-sm font-medium text-slate-500">
+            <span>Showing <span className="font-bold text-slate-700">{firstRow.toLocaleString()}–{lastRow.toLocaleString()}</span> of {total.toLocaleString()}</span>
+            <label className="flex items-center gap-2">
+              <span>Rows per page</span>
+              <select
+                value={limit}
+                onChange={e => { setLimit(Number(e.target.value)); setPage(1); }}
+                className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 text-sm outline-none cursor-pointer"
               >
-                <ChevronLeft className="w-4 h-4 text-slate-600" />
-              </button>
-              <button
-                disabled={page === data.pages}
-                onClick={() => setPage(p => p + 1)}
-                className="p-2 bg-white border border-slate-200 rounded-lg disabled:opacity-50 hover:bg-slate-50 transition-colors"
-              >
-                <ChevronRight className="w-4 h-4 text-slate-600" />
-              </button>
-            </div>
+                {PAGE_SIZES.map(n => <option key={n} value={n}>{n}</option>)}
+              </select>
+            </label>
           </div>
-        )}
+          <div className="flex items-center gap-2 justify-between sm:justify-end">
+            <span className="text-sm font-medium text-slate-500 mr-1">Page <span className="font-bold text-slate-700">{page}</span> of {pages}</span>
+            <button
+              disabled={page <= 1}
+              onClick={() => setPage(p => Math.max(1, p - 1))}
+              className="p-2 bg-white border border-slate-200 rounded-lg disabled:opacity-50 hover:bg-slate-50 transition-colors"
+              aria-label="Previous page"
+            >
+              <ChevronLeft className="w-4 h-4 text-slate-600" />
+            </button>
+            <button
+              disabled={page >= pages}
+              onClick={() => setPage(p => Math.min(pages, p + 1))}
+              className="p-2 bg-white border border-slate-200 rounded-lg disabled:opacity-50 hover:bg-slate-50 transition-colors"
+              aria-label="Next page"
+            >
+              <ChevronRight className="w-4 h-4 text-slate-600" />
+            </button>
+          </div>
+        </div>
 
       </div>
 

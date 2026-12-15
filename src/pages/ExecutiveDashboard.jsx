@@ -60,12 +60,12 @@ const KpiCard = ({ label, value, sub, color, icon: Icon, sparklineData, suffix =
   );
 };
 
-// Package colors: validated categorical order (blue, orange, aqua, yellow), fixed per package.
+// Same package colors as the Audience page and visitor badges (validated categorical set).
 const PACKAGES = [
-  { key: 'Premium', color: '#257de0' },
-  { key: 'Luksus', color: '#f47230' },
-  { key: 'Standard', color: '#00b894' },
-  { key: 'Basic', color: '#f2a600' },
+  { key: 'Premium', color: '#0284C7' },
+  { key: 'Luksus', color: '#059669' },
+  { key: 'Standard', color: '#7C3AED' },
+  { key: 'Basic', color: '#D97706' },
 ];
 
 const shortDate = (iso) => {
@@ -112,12 +112,6 @@ export default function ExecutiveDashboard() {
     ? `${Number(data.overallConversionRate).toFixed(1)}%`
     : '—';
 
-  const visitorsTrend = trendData?.trend?.map(d => {
-    const total = Object.keys(d)
-      .filter(k => k !== 'date' && k !== 'Premium' && k !== 'Luksus' && k !== 'Standard' && k !== 'Basic')
-      .reduce((sum, k) => sum + (Number(d[k]) || 0), 0);
-    return { value: total };
-  }) || [];
 
 
   const packageDays = (trendData?.trend || []).slice(-14);
@@ -149,7 +143,7 @@ export default function ExecutiveDashboard() {
           label={t('Total Revenue')}
           value={(data?.totalRevenue || 0).toLocaleString()}
           suffix="DKK"
-          sub={t('All-time generated revenue')}
+          sub={from || to ? t('Paid orders in selected period') : t('All-time generated revenue')}
           color="emerald"
           icon={DollarSign}
           loading={isLoading}
@@ -157,10 +151,9 @@ export default function ExecutiveDashboard() {
         <KpiCard
           label={t('Total Visitors')}
           value={data?.totalVisitors?.toLocaleString() ?? '0'}
-          sub={t('Unique tracked visitors')}
+          sub={t('Configurator visitors (studenterhue.studentlife.dk)')}
           color="blue"
           icon={Users}
-          sparklineData={visitorsTrend}
           loading={isLoading}
         />
         <KpiCard
@@ -192,8 +185,8 @@ export default function ExecutiveDashboard() {
                 <Activity className="w-5 h-5 text-sky-600" />
               </div>
               <div>
-                <h2 className="text-xl font-bold text-slate-800 brand-text">{t('New visitors per day, by package')}</h2>
-                <p className="text-xs text-slate-500 font-medium">{t('Which cap package new visitors chose: last 14 days with activity. Hover a bar for exact numbers.')}</p>
+                <h2 className="text-xl font-bold text-slate-800 brand-text">{t('Package choice by first-visit day')}</h2>
+                <p className="text-xs text-slate-500 font-medium">{t('Visitors who chose a package, counted on the day of their first visit (Danish time). Last 14 days with activity. Hover a bar for exact numbers.')}</p>
               </div>
             </div>
           </div>

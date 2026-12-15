@@ -17,7 +17,8 @@ import { Users, GraduationCap, School, CalendarDays, Package, UserCheck, Crown, 
 const PACKAGE_ORDER = ['basic', 'standard', 'premium', 'luksus'];
 const PACKAGE_COLORS = { basic: '#D97706', standard: '#7C3AED', premium: '#0284C7', luksus: '#059669' };
 
-const fmt = (n) => (n ?? 0).toLocaleString('da-DK');
+// Same number format as every other page (browser locale).
+const fmt = (n) => (n ?? 0).toLocaleString();
 const pct = (part, total) => (total ? Math.round((part / total) * 100) : 0);
 const titleCase = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
