@@ -1,3 +1,4 @@
+import { orderLabel, uniquePurchasedOrders } from '../lib/orderDisplay';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { getVisitors, getVisitorDetails, getRecordingPlayback } from '../lib/api';
@@ -352,9 +353,7 @@ const VisitorOverviewTab = ({ data, formatDate, formatDateTime }) => {
     return Number(val) || 0;
   };
 
-  const purchasedOrders = Array.isArray(data.orders)
-    ? data.orders.filter(o => o.status === 'purchased')
-    : [];
+  const purchasedOrders = uniquePurchasedOrders(Array.isArray(data.orders) ? data.orders : []);
 
   const totalSpentAmount = purchasedOrders.reduce((sum, o) => sum + parseOrderValue(o.value), 0);
   const currency = purchasedOrders[0]?.currency || data.orders?.[0]?.currency || 'DKK';
@@ -630,7 +629,7 @@ const VisitorOverviewTab = ({ data, formatDate, formatDateTime }) => {
               return (
                 <div key={order.id} className="p-4 rounded-xl border border-slate-200 flex justify-between items-center bg-white">
                   <div>
-                    <p className="font-bold text-slate-800">Order #{order.orderRef || order.id}</p>
+                    <p className="font-bold text-slate-800">{orderLabel(order)}</p>
                     <p className="text-xs text-slate-500">{formatDateTime(order.createdAt)}</p>
                   </div>
                   <div className="text-right">
