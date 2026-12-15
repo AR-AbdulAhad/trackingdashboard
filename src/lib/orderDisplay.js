@@ -1,8 +1,15 @@
-// Never label a payment UUID or a tracking-table row ID as the actual order ID.
+// Show the order number the customer saw at checkout (e.g. "CAP-1734…"), never a payment
+// session UUID or a tracking-table row ID.
+const PAYMENT_REF = /^(cs_|pi_|ch_|sess_)|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export function orderNumber(order = {}) {
+  const value = v => (v === undefined || v === null || String(v).trim() === '' ? null : String(v).trim());
+  const ref = value(order.orderRef);
+  return value(order.sourceOrderNumber) || value(order.orderNumber) || (ref && !PAYMENT_REF.test(ref) ? ref : null) || value(order.sourceOrderId);
+}
+
 export function orderLabel(order) {
-  if (order.sourceOrderId) return `Order #${order.sourceOrderId}`;
-  if (order.sourceOrderNumber) return `Order ${order.sourceOrderNumber}`;
-  return 'Order ID awaiting sync';
+  const number = orderNumber(order);
+  return number ? `Order #${number.replace(/^#/, '')}` : 'Order ID awaiting sync';
 }
 
 export function uniquePurchasedOrders(orders = []) {
@@ -13,5 +20,5 @@ export function uniquePurchasedOrders(orders = []) {
     const duplicate = aliases.some(key => seen.has(key));
     aliases.forEach(key => seen.add(key));
     return !duplicate;
-  });
+  }).sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0));
 }

@@ -18,43 +18,46 @@ export const NotificationProvider = ({ children }) => {
   const queryClient = useQueryClient();
   const debounceTimerRef = useRef(null);
 
-  const debouncedInvalidate = useCallback(() => {
-    if (debounceTimerRef.current) {
-      clearTimeout(debounceTimerRef.current);
-    }
+  // Throttled refresh: at most one refetch burst per second, even under a constant event stream
+  // (a resetting debounce would never fire while visitors are active).
+  const scheduleRefresh = useCallback(() => {
+    if (debounceTimerRef.current) return;
     debounceTimerRef.current = setTimeout(() => {
-      queryClient.invalidateQueries({ queryKey: ['visitors'] });
-      queryClient.invalidateQueries({ queryKey: ['visitor-details'] });
-      queryClient.invalidateQueries({ queryKey: ['funnel'] });
-      queryClient.invalidateQueries({ queryKey: ['exits'] });
-      queryClient.invalidateQueries({ queryKey: ['executive-summary'] });
-      queryClient.invalidateQueries({ queryKey: ['audience-growth'] });
-      queryClient.invalidateQueries({ queryKey: ['conversion-rates'] });
-      queryClient.invalidateQueries({ queryKey: ['journey-summary'] });
-      queryClient.invalidateQueries({ queryKey: ['audience-overview'] });
-      queryClient.invalidateQueries({ queryKey: ['entry-rate'] });
+      debounceTimerRef.current = null;
+      // Refetch every active tracker query; Google Analytics queries have their own polling.
+      queryClient.invalidateQueries({
+        predicate: (query) => !String(query.queryKey?.[0] || '').startsWith('ga-'),
+      });
     }, 1000);
   }, [queryClient]);
 
   useEffect(() => {
-    if (isAuthenticated) {
-      const socket = connectSocket();
-      
-      const handleNotification = (data) => {
-        const notif = { ...data, id: Date.now().toString(), read: false };
-        setNotifications(prev => [notif, ...prev]);
-      };
-
-      socket.on('notification', handleNotification);
-
-      return () => {
-        socket.off('notification', handleNotification);
-        disconnectSocket();
-      };
-    } else {
+    if (!isAuthenticated) {
       disconnectSocket();
+      return undefined;
     }
-  }, [isAuthenticated]);
+    const socket = connectSocket();
+
+    const handleNotification = (data) => {
+      const notif = { ...data, id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, read: false };
+      setNotifications(prev => [notif, ...prev].slice(0, 100));
+      scheduleRefresh();
+    };
+    const liveEvents = ['event:tracked', 'visitor:identified', 'visitor:updated', 'recording:saved'];
+
+    socket.on('notification', handleNotification);
+    liveEvents.forEach(name => socket.on(name, scheduleRefresh));
+    // After a dropped connection, catch up on everything that happened while offline.
+    socket.on('connect', scheduleRefresh);
+
+    return () => {
+      socket.off('notification', handleNotification);
+      liveEvents.forEach(name => socket.off(name, scheduleRefresh));
+      socket.off('connect', scheduleRefresh);
+      if (debounceTimerRef.current) { clearTimeout(debounceTimerRef.current); debounceTimerRef.current = null; }
+      disconnectSocket();
+    };
+  }, [isAuthenticated, scheduleRefresh]);
 
   const unreadCount = notifications.filter(n => !n.read).length;
 
