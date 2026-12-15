@@ -335,7 +335,7 @@ const JourneySelector = ({ journeys, selected, onSelect, formatDateTime }) => {
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
-        <h3 className="font-bold text-slate-800 text-sm">Visits &amp; plans explored ({journeys.length})</h3>
+        <h3 className="font-bold text-slate-800 text-sm">Designs explored ({journeys.length})</h3>
         <span className="text-[11px] font-semibold text-slate-500">
           {paidCount > 0 ? `${paidCount} paid · ` : ''}{journeys.length - paidCount} without order
         </span>
