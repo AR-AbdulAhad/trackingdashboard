@@ -39,12 +39,14 @@ export default function ConfiguratorDashboard() {
 
   const { data: funnelData, isLoading } = useQuery({
     queryKey: ['funnel', tab, from, to],
+    placeholderData: undefined, // never show another visitor/recording/configurator's data while loading
     queryFn: () => getConfiguratorFunnel(tab, from, to),
     retry: 1,
   });
 
   const { data: exitData, isLoading: exitLoading } = useQuery({
     queryKey: ['exits', tab, from, to],
+    placeholderData: undefined, // never show another visitor/recording/configurator's data while loading
     queryFn: () => getExitPoints(tab, from, to),
     retry: 1,
   });

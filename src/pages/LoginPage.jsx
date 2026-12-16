@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { login } from '../lib/api';
-import { Mail, Lock, Eye, EyeOff, AlertCircle } from 'lucide-react';
+import { login, login2fa } from '../lib/api';
+import { Mail, Lock, Eye, EyeOff, AlertCircle, ShieldCheck, ArrowLeft, KeyRound } from 'lucide-react';
 
 export default function LoginPage() {
   const navigate = useNavigate();
@@ -12,6 +12,10 @@ export default function LoginPage() {
   const [showPass, setShowPass] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  // 2FA step: set after a correct password when the account has 2FA on.
+  const [mfaToken, setMfaToken] = useState(null);
+  const [code, setCode] = useState('');
+  const [useBackup, setUseBackup] = useState(false);
 
   useEffect(() => {
     if (isAuthenticated) {
@@ -25,12 +29,38 @@ export default function LoginPage() {
     setLoading(true);
     try {
       const data = await login(email, password);
+      if (data.requires2FA) {
+        setMfaToken(data.mfaToken);
+        setCode('');
+        return;
+      }
       doLogin(data.token, data.admin);
     } catch (err) {
       setError(err.message || 'Invalid credentials');
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleCode = async (e) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      const data = await login2fa(mfaToken, code);
+      doLogin(data.token, data.admin);
+    } catch (err) {
+      if (/expired/i.test(err.message || '')) backToPassword();
+      setError(err.message || 'Invalid verification code');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const backToPassword = () => {
+    setMfaToken(null);
+    setCode('');
+    setUseBackup(false);
   };
 
   return (
@@ -60,6 +90,47 @@ export default function LoginPage() {
             </div>
           )}
 
+          {mfaToken ? (
+            <form onSubmit={handleCode} className="space-y-5">
+              <div className="text-center">
+                <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-sky-500 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-sky-500/30">
+                  <ShieldCheck className="w-7 h-7" />
+                </div>
+                <h2 className="mt-4 text-lg font-bold text-slate-800">Two-factor verification</h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  {useBackup ? 'Enter one of your backup codes.' : 'Enter the 6-digit code from your authenticator app.'}
+                </p>
+              </div>
+              <div className="relative">
+                <KeyRound className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
+                <input
+                  autoFocus
+                  required
+                  value={code}
+                  onChange={e => setCode(useBackup ? e.target.value.toUpperCase() : e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  inputMode={useBackup ? 'text' : 'numeric'}
+                  autoComplete="one-time-code"
+                  placeholder={useBackup ? 'XXXXX-XXXXX' : '000000'}
+                  className="w-full pl-12 pr-4 py-3.5 rounded-xl bg-slate-50/50 border border-slate-200 text-slate-800 placeholder-slate-300 font-mono text-lg tracking-[0.4em] text-center outline-none focus:bg-white focus:border-sky-500 focus:ring-4 focus:ring-sky-500/10 transition-all"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={loading || (!useBackup && code.length !== 6)}
+                className="w-full py-4 bg-sky-500 hover:bg-sky-600 text-white rounded-xl font-bold text-sm shadow-lg shadow-sky-500/30 transition-all active:scale-[0.98] flex items-center justify-center gap-2 disabled:opacity-60 disabled:pointer-events-none"
+              >
+                {loading ? <><div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" /> Verifying…</> : 'Verify & sign in'}
+              </button>
+              <div className="flex items-center justify-between text-xs font-bold">
+                <button type="button" onClick={backToPassword} className="flex items-center gap-1 text-slate-500 hover:text-slate-700">
+                  <ArrowLeft className="w-3.5 h-3.5" /> Back
+                </button>
+                <button type="button" onClick={() => { setUseBackup(v => !v); setCode(''); setError(''); }} className="text-sky-600 hover:text-sky-700">
+                  {useBackup ? 'Use authenticator app' : 'Use a backup code'}
+                </button>
+              </div>
+            </form>
+          ) : (
           <form onSubmit={handleSubmit} className="space-y-5">
             <div>
               <label className="block text-slate-600 text-sm font-bold mb-2">Email</label>
@@ -108,6 +179,7 @@ export default function LoginPage() {
               ) : 'Access Dashboard'}
             </button>
           </form>
+          )}
         </div>
 
         <p className="text-center text-slate-500 text-xs font-medium mt-8">

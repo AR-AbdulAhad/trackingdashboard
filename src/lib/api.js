@@ -35,6 +35,23 @@ export const login = (email, password) =>
     body: JSON.stringify({ email, password }),
   });
 
+// Step two of login when 2FA is on: authenticator code or backup code.
+export const login2fa = (mfaToken, code) =>
+  apiFetch('/api/auth/login/2fa', {
+    method: 'POST',
+    body: JSON.stringify({ mfaToken, code }),
+  });
+
+// ── Two-factor authentication (own account) ──
+const postJson = (path, body) => apiFetch(path, { method: 'POST', body: JSON.stringify(body || {}) });
+export const get2faStatus = () => apiFetch('/api/auth/2fa/status');
+export const setup2fa = (name) => postJson('/api/auth/2fa/setup', { name });
+export const verify2faSetup = (id, code) => postJson('/api/auth/2fa/verify', { id, code });
+export const remove2faDevice = (id, password) => postJson(`/api/auth/2fa/authenticators/${id}/remove`, { password });
+export const disable2fa = (password, code) => postJson('/api/auth/2fa/disable', { password, code });
+export const regenerateBackupCodes = (password) => postJson('/api/auth/2fa/backup-codes', { password });
+export const resetUser2fa = (userId) => postJson(`/api/users/${userId}/reset-2fa`);
+
 export const getExecutiveSummary = (from, to) => {
   const params = new URLSearchParams();
   if (from) params.set('from', from);
