@@ -390,7 +390,7 @@ const JourneySelector = ({ journeys, visits = [], selected, onSelect, formatDate
         </div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[340px] overflow-y-auto pr-1 -mr-1">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[340px] overflow-y-auto p-1 -m-1 pr-2 -mr-2">
         {shown.map(({ j, index }) => {
           const st = JOURNEY_STATUS[j.status] || JOURNEY_STATUS.browsing;
           const active = index === selected;
