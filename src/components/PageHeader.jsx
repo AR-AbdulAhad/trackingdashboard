@@ -15,13 +15,24 @@ export default function PageHeader({ title, description, hideDateFilter = false 
     { label: t('All Time'), days: null },
   ];
 
-  const handlePreset = (days) => {
-    if (days === null) { setFrom(''); setTo(''); return; }
+  // Local calendar date (YYYY-MM-DD); toISOString would give the UTC date, wrong after midnight in Denmark.
+  const localDate = (date) => {
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  };
+
+  const presetRange = (days) => {
+    if (days === null) return { from: '', to: '' };
     const end = new Date();
     const start = new Date();
     start.setDate(end.getDate() - days);
-    setTo(end.toISOString().split('T')[0]);
-    setFrom(start.toISOString().split('T')[0]);
+    return { from: localDate(start), to: localDate(end) };
+  };
+
+  const handlePreset = (days) => {
+    const range = presetRange(days);
+    setFrom(range.from);
+    setTo(range.to);
   };
 
   const getBreadcrumb = () => {
@@ -45,13 +56,15 @@ export default function PageHeader({ title, description, hideDateFilter = false 
         <div className="flex flex-col items-stretch md:items-end gap-3 min-w-0">
           <div className="flex flex-wrap items-center gap-1 sm:gap-2 bg-slate-100 rounded-xl p-1 shadow-inner">
             {PRESETS.map((preset) => {
-              const isAllTime = !from && !to && preset.days === null;
+              // Active when the current dates match this preset (custom dates highlight nothing).
+              const range = presetRange(preset.days);
+              const isActive = from === range.from && to === range.to;
               return (
                 <button
                   key={preset.label}
                   onClick={() => handlePreset(preset.days)}
                   className={`flex-1 sm:flex-none whitespace-nowrap px-3 py-1.5 text-xs font-bold rounded-lg transition-all ${
-                    isAllTime
+                    isActive
                       ? 'bg-white shadow-sm text-sky-600'
                       : 'text-slate-600 hover:bg-white/80 hover:shadow-sm'
                   }`}

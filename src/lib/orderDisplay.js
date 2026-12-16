@@ -9,7 +9,9 @@ export function orderNumber(order = {}) {
 
 export function orderLabel(order) {
   const number = orderNumber(order);
-  return number ? `Order #${number.replace(/^#/, '')}` : 'Order ID awaiting sync';
+  // No real order number synced yet: fall back to what was shown before (payment ref, else tracker row ID).
+  const fallback = number || (order?.orderRef ? String(order.orderRef).trim() : null) || order?.transactionId || order?.id;
+  return fallback ? `Order #${String(fallback).replace(/^#/, '')}` : 'Order';
 }
 
 export function uniquePurchasedOrders(orders = []) {

@@ -329,42 +329,104 @@ const visitorJourneys = (data) => {
   return legacy ? [legacy] : [];
 };
 
-const JourneySelector = ({ journeys, selected, onSelect, formatDateTime }) => {
+const JOURNEY_DOT = { purchased: 'bg-emerald-500', checkout_started: 'bg-sky-500', completed: 'bg-teal-500', abandoned: 'bg-amber-500', browsing: 'bg-slate-400' };
+const JOURNEY_ACTIVE = { purchased: 'ring-emerald-400', checkout_started: 'ring-sky-400', completed: 'ring-teal-400', abandoned: 'ring-amber-400', browsing: 'ring-slate-400' };
+const JOURNEY_BAR = { purchased: 'from-emerald-400 to-emerald-500', checkout_started: 'from-sky-400 to-blue-500', completed: 'from-teal-400 to-teal-500', abandoned: 'from-amber-300 to-amber-500', browsing: 'from-slate-300 to-slate-400' };
+
+// Designs in a wrapping grid (no sideways overflow), latest visit first; a visit filter narrows the list.
+// Visits without a design stay visible in the filter but muted, so the full visit history is still readable.
+const JourneySelector = ({ journeys, visits = [], selected, onSelect, formatDateTime }) => {
+  const [visitFilter, setVisitFilter] = useState('all');
   if (journeys.length === 0) return null;
   const paidCount = journeys.filter(j => j.status === 'purchased').length;
+  const ordered = journeys
+    .map((j, index) => ({ j, index }))
+    .sort((a, b) => (b.j.visitNumber ?? -1) - (a.j.visitNumber ?? -1) || new Date(a.j.startedAt) - new Date(b.j.startedAt));
+  const designNo = new Map();
+  const perVisit = {};
+  [...ordered].reverse().forEach(({ j, index }) => {
+    const key = j.visitNumber ?? 'unknown';
+    perVisit[key] = (perVisit[key] || 0) + 1;
+    designNo.set(index, perVisit[key]);
+  });
+  const sortedVisits = [...visits].sort((a, b) => b.visitNumber - a.visitNumber);
+  const firstTracked = sortedVisits.length ? sortedVisits[sortedVisits.length - 1].visitNumber : null;
+  const shown = visitFilter === 'all' ? ordered : ordered.filter(({ j }) => j.visitNumber === visitFilter);
+
+  const pill = (active, enabled) => `shrink-0 inline-flex items-center gap-1.5 text-[11px] font-semibold px-3 py-1.5 rounded-full transition-all ${
+    active ? 'bg-slate-900 text-white shadow-sm' : enabled ? 'bg-white text-slate-600 ring-1 ring-slate-200 hover:ring-slate-300 hover:text-slate-900' : 'bg-transparent text-slate-300 ring-1 ring-slate-200 cursor-default'}`;
+
   return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between">
-        <h3 className="font-bold text-slate-800 text-sm">Designs explored ({journeys.length})</h3>
-        <span className="text-[11px] font-semibold text-slate-500">
-          {paidCount > 0 ? `${paidCount} paid · ` : ''}{journeys.length - paidCount} without order
-        </span>
+    <div className="rounded-2xl border border-slate-200/80 bg-gradient-to-b from-slate-50/80 to-white p-4 space-y-3">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h3 className="font-bold text-slate-900 text-sm tracking-tight">Designs explored</h3>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            {journeys.length} design{journeys.length === 1 ? '' : 's'}{visits.length ? ` across ${visits.length} visit${visits.length === 1 ? '' : 's'}` : ''}
+          </p>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {paidCount > 0 && <span className="text-[10px] font-bold px-2 py-1 rounded-full bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200">{paidCount} paid</span>}
+          <span className="text-[10px] font-bold px-2 py-1 rounded-full bg-white text-slate-500 ring-1 ring-slate-200">{journeys.length - paidCount} without order</span>
+        </div>
       </div>
-      <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
-        {journeys.map((j, i) => {
+
+      {sortedVisits.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          <button type="button" onClick={() => setVisitFilter('all')} className={pill(visitFilter === 'all', true)}>
+            All <span className="opacity-60">{journeys.length}</span>
+          </button>
+          {sortedVisits.map(v => (
+            <button type="button" key={v.visitNumber} title={formatDateTime(v.startedAt)} disabled={!v.designCount}
+              onClick={() => setVisitFilter(v.visitNumber)} className={pill(visitFilter === v.visitNumber, Boolean(v.designCount))}>
+              Visit {v.visitNumber} <span className="opacity-60">{v.designCount}</span>
+            </button>
+          ))}
+          {firstTracked > 1 && (
+            <span className={pill(false, false)} title="These visits happened before per-design history was tracked">
+              Visit 1{firstTracked > 2 ? `–${firstTracked - 1}` : ''} · no history
+            </span>
+          )}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[340px] overflow-y-auto pr-1 -mr-1">
+        {shown.map(({ j, index }) => {
           const st = JOURNEY_STATUS[j.status] || JOURNEY_STATUS.browsing;
-          const active = i === selected;
+          const active = index === selected;
+          const pct = j.status === 'purchased' ? 100 : Math.max(0, Math.min(100, Number(j.percentage) || 0));
           return (
             <button
-              key={j.designId + i}
-              onClick={() => onSelect(i)}
-              className={`shrink-0 w-48 text-left p-3 rounded-xl border bg-white transition-all ${active ? `${st.ring} ring-4 shadow-sm` : 'border-slate-200 hover:border-slate-300'}`}
+              type="button"
+              key={j.designId + index}
+              onClick={() => onSelect(index)}
+              className={`group relative text-left p-3.5 rounded-xl bg-white transition-all ${active ? `ring-2 ${JOURNEY_ACTIVE[j.status] || JOURNEY_ACTIVE.browsing} shadow-md shadow-slate-200/70` : 'ring-1 ring-slate-200 hover:ring-slate-300 hover:shadow-sm hover:-translate-y-px'}`}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-extrabold text-slate-400">#{i + 1}</span>
-                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${st.chip}`}>{st.label}</span>
+                <span className="inline-flex items-center gap-1.5 min-w-0 text-[11px] font-semibold text-slate-600">
+                  <span className={`w-2 h-2 rounded-full shrink-0 ${JOURNEY_DOT[j.status] || JOURNEY_DOT.browsing}`} />
+                  <span className="truncate">{st.label}</span>
+                </span>
+                <span className="shrink-0 text-[10px] font-bold text-slate-400 tabular-nums">
+                  {j.visitNumber != null ? `V${j.visitNumber}` : 'V?'} · #{designNo.get(index)}
+                </span>
               </div>
-              <p className="mt-1.5 text-xs font-bold text-slate-800 truncate">
-                {formatEducation(j.educationType)} · <span className="capitalize">{j.packageType || 'no package'}</span>
+              <p className="mt-2 text-sm font-bold text-slate-900 truncate">
+                {formatEducation(j.educationType)} <span className="text-slate-300 font-normal">/</span> <span className="capitalize">{j.packageType || 'no package'}</span>
               </p>
               {j.order ? (
-                <p className="text-[11px] font-bold text-emerald-700 truncate">
+                <p className="mt-1 text-xs font-bold text-emerald-700 truncate">
                   {j.order.orderNumber ? `#${String(j.order.orderNumber).replace(/^#/, '')}` : 'Order'} · {Number(j.order.value || 0).toLocaleString()} {j.order.currency || 'DKK'}
                 </p>
               ) : (
-                <p className="text-[11px] font-semibold text-slate-500">{(j.visitedSteps || []).length}/9 pages · {j.percentage ?? 0}%</p>
+                <div className="mt-2 flex items-center gap-2">
+                  <div className="flex-1 h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                    <div className={`h-full rounded-full bg-gradient-to-r ${JOURNEY_BAR[j.status] || JOURNEY_BAR.browsing}`} style={{ width: `${pct}%` }} />
+                  </div>
+                  <span className="text-[10px] font-bold text-slate-500 tabular-nums">{(j.visitedSteps || []).length}/9</span>
+                </div>
               )}
-              <p className="text-[10px] text-slate-400 mt-0.5">{formatDateTime(j.purchasedAt || j.lastActivityAt)}</p>
+              <p className="mt-2 text-[10px] text-slate-400">{formatDateTime(j.startedAt)}</p>
             </button>
           );
         })}
@@ -537,7 +599,7 @@ const VisitorOverviewTab = ({ data, journeys, selectedJourney, onSelectJourney, 
       </div>
 
       {/* 2. Every visit / plan the visitor explored; paid ones first */}
-      <JourneySelector journeys={journeys} selected={selectedJourney} onSelect={onSelectJourney} formatDateTime={formatDateTime} />
+      <JourneySelector journeys={journeys} visits={data.visits} selected={selectedJourney} onSelect={onSelectJourney} formatDateTime={formatDateTime} />
       {journey ? <JourneyCard journey={journey} /> : (
         <div className="p-5 rounded-2xl border border-dashed border-slate-200 text-center text-xs text-slate-400">No configurator activity yet.</div>
       )}
@@ -592,6 +654,7 @@ const VisitorOverviewTab = ({ data, journeys, selectedJourney, onSelectJourney, 
 const VisitorDetailPanel = ({ visitorId, onClose }) => {
   const { data, isLoading } = useQuery({
     queryKey: ['visitor-details', visitorId],
+    placeholderData: undefined, // never show another visitor/recording/configurator's data while loading
     queryFn: () => getVisitorDetails(visitorId),
     enabled: !!visitorId,
   });
@@ -666,7 +729,7 @@ const VisitorDetailPanel = ({ visitorId, onClose }) => {
 
               {activeTab === 'timeline' && (
                 <div className="animate-fade-in space-y-4">
-                  <JourneySelector journeys={journeys} selected={journeyIndex} onSelect={setSelectedJourney} formatDateTime={formatDateTime} />
+                  <JourneySelector journeys={journeys} visits={data.visits} selected={journeyIndex} onSelect={setSelectedJourney} formatDateTime={formatDateTime} />
                   <div className="relative pl-4 border-l-2 border-slate-200 space-y-4">
                     {(journeys[journeyIndex]?.events || (Array.isArray(data.events) ? data.events : Object.values(data.events || {})))
                       .filter(event => !isHidden3DCrashEvent(event))

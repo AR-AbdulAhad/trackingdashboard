@@ -17,6 +17,7 @@ export default function SessionReplayPage() {
 
   const { data: recording, isLoading, error } = useQuery({
     queryKey: ['recording', recordingId],
+    placeholderData: undefined, // never show another visitor/recording/configurator's data while loading
     queryFn: () => getRecordingPlayback(recordingId),
     enabled: !!recordingId,
   });
