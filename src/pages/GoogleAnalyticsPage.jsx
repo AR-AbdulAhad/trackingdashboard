@@ -1,3 +1,4 @@
+import { DISPLAY_TIME_ZONE } from '../lib/timeZone.js';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { getGASummary, getGARealtime } from '../lib/api';
@@ -240,7 +241,7 @@ export default function GoogleAnalyticsPage() {
   const trendTotal = trend.reduce((s, d) => s + (d[trendKey] || 0), 0);
 
   const updatedAt = gaData?.fetchedAt
-    ? new Date(gaData.fetchedAt).toLocaleTimeString('da-DK', { hour: '2-digit', minute: '2-digit' })
+    ? new Date(gaData.fetchedAt).toLocaleTimeString('da-DK', { hour: '2-digit', minute: '2-digit', timeZone: DISPLAY_TIME_ZONE })
     : null;
 
   return (

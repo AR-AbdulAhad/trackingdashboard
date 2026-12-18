@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
+import { DISPLAY_TIME_ZONE } from '../lib/timeZone.js';
 
 const I18nContext = createContext(null);
 
@@ -208,14 +209,14 @@ export const I18nProvider = ({ children }) => {
     if (!dateString) return '—';
     const d = new Date(dateString);
     if (isNaN(d.getTime())) return lang === 'da' ? 'Ugyldig Dato' : 'Invalid Date';
-    return d.toLocaleDateString(lang === 'da' ? 'da-DK' : 'en-GB', options);
+    return d.toLocaleDateString(lang === 'da' ? 'da-DK' : 'en-GB', { timeZone: DISPLAY_TIME_ZONE, ...options });
   };
 
   const formatTime = (dateString, options = {}) => {
     if (!dateString) return '—';
     const d = new Date(dateString);
     if (isNaN(d.getTime())) return lang === 'da' ? 'Ugyldig Tid' : 'Invalid Time';
-    return d.toLocaleTimeString(lang === 'da' ? 'da-DK' : 'en-GB', { hour: '2-digit', minute: '2-digit', ...options });
+    return d.toLocaleTimeString(lang === 'da' ? 'da-DK' : 'en-GB', { hour: '2-digit', minute: '2-digit', timeZone: DISPLAY_TIME_ZONE, ...options });
   };
 
   const formatDateTime = (dateString) => {

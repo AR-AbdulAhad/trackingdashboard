@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useI18n } from '../context/I18nContext';
+import { DISPLAY_TIME_ZONE } from '../lib/timeZone.js';
 
 const pkgBadgeMap = {
   'premium': 'bg-sky-100 text-sky-700 border-sky-200',
@@ -757,7 +758,7 @@ const VisitorDetailPanel = ({ visitorId, onClose }) => {
                               {rec.pageUrl || 'Configurator Session'}
                             </p>
                             <p className="text-xs text-slate-500 font-medium mt-0.5">
-                              {new Date(rec.createdAt).toLocaleString()} • {Math.round(rec.duration / 1000)}s
+                              {new Date(rec.createdAt).toLocaleString('da-DK', { timeZone: DISPLAY_TIME_ZONE })} • {Math.round(rec.duration / 1000)}s
                             </p>
                           </div>
                         </div>

@@ -1,3 +1,4 @@
+import { DISPLAY_TIME_ZONE } from '../lib/timeZone.js';
 import { useState, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
@@ -404,7 +405,7 @@ function SecurityTab() {
     try { await navigator.clipboard.writeText(setupData.secret); setCopiedKey(true); setTimeout(() => setCopiedKey(false), 1500); } catch { /* blocked */ }
   };
 
-  const fmt = d => d ? new Date(d).toLocaleString('da-DK', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'never';
+  const fmt = d => d ? new Date(d).toLocaleString('da-DK', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: DISPLAY_TIME_ZONE }) : 'never';
 
   if (loading) return <div className="max-w-5xl space-y-4">{[1, 2].map(i => <div key={i} className="h-40 rounded-2xl bg-slate-100 animate-pulse" />)}</div>;
 
