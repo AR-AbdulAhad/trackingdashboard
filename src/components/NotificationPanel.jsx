@@ -1,5 +1,6 @@
 import { useNotifications } from '../context/NotificationContext';
 import { X, Bell, ExternalLink, MousePointerClick, TrendingUp, Users, AlertTriangle } from 'lucide-react';
+import { DISPLAY_TIME_ZONE } from '../lib/timeZone.js';
 
 const ICONS = {
   new_visitor: { icon: Users, color: 'text-blue-500', bg: 'bg-blue-50' },
@@ -67,7 +68,7 @@ export default function NotificationPanel({ isOpen, onClose }) {
                       </p>
                       <div className="flex items-center justify-between mt-2">
                         <span className="text-xs font-semibold text-slate-400">
-                          {new Date(notif.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                          {new Date(notif.timestamp).toLocaleTimeString('da-DK', { hour: '2-digit', minute: '2-digit', timeZone: DISPLAY_TIME_ZONE })}
                         </span>
                         {notif.visitorId && (
                           <a href={`/visitors?id=${notif.visitorId}`} className="text-xs font-bold text-sky-600 flex items-center gap-1 hover:underline">

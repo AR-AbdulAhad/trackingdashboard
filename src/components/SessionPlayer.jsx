@@ -3,6 +3,7 @@ import rrwebPlayer from 'rrweb-player';
 import 'rrweb-player/dist/style.css';
 import { useEffect } from 'react';
 import { X, PlayCircle, Loader2 } from 'lucide-react';
+import { DISPLAY_TIME_ZONE } from '../lib/timeZone.js';
 
 export default function SessionPlayer({ recording, onClose }) {
   const [loading, setLoading] = useState(true);
@@ -91,7 +92,7 @@ export default function SessionPlayer({ recording, onClose }) {
             <div>
               <h2 className="font-bold text-slate-800 brand-text">Session Replay</h2>
               <p className="text-xs text-slate-500 font-medium">
-                Recorded {new Date(recording.createdAt).toLocaleString()} • {recording.pageUrl || 'Configurator'}
+                Recorded {new Date(recording.createdAt).toLocaleString('da-DK', { timeZone: DISPLAY_TIME_ZONE })} • {recording.pageUrl || 'Configurator'}
               </p>
             </div>
           </div>

@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { getRecordingPlayback } from '../lib/api';
 import { ArrowLeft, Loader2, PlayCircle, PauseCircle } from 'lucide-react';
 import { Replayer } from 'rrweb';
+import { DISPLAY_TIME_ZONE } from '../lib/timeZone.js';
 
 export default function SessionReplayPage() {
   const { recordingId } = useParams();
@@ -149,7 +150,7 @@ export default function SessionReplayPage() {
             <h1 className="font-bold text-slate-800 text-lg">Session Replay</h1>
             {recording && (
               <p className="text-xs text-slate-500 font-medium">
-                Recorded {new Date(recording.createdAt).toLocaleString()} • {recording.pageUrl || 'Unknown'}
+                Recorded {new Date(recording.createdAt).toLocaleString('da-DK', { timeZone: DISPLAY_TIME_ZONE })} • {recording.pageUrl || 'Unknown'}
               </p>
             )}
           </div>
