@@ -114,8 +114,11 @@ export const updateProfile = (payload) =>
     body: JSON.stringify(payload),
   });
 
-export const getVisitors = ({ page = 1, limit = 20, search = '', educationType = '', packageType = '', purchased = '' } = {}) => {
+// section: 'configurator' (everyone who used a configurator, incl. their studentlife.dk history)
+// or 'website' (studentlife.dk visitors who never went to a configurator).
+export const getVisitors = ({ page = 1, limit = 20, search = '', educationType = '', packageType = '', purchased = '', section = '' } = {}) => {
   const params = new URLSearchParams({ page, limit });
+  if (section) params.set('section', section);
   if (search) params.set('search', search);
   if (educationType) params.set('educationType', educationType);
   if (packageType) params.set('packageType', packageType);
@@ -143,4 +146,12 @@ export const getGAReport = (type, from, to, limit = 250) => {
   if (from) params.set('from', from);
   if (to) params.set('to', to);
   return apiFetch(`/api/ga/report?${params}`);
+};
+
+// studentlife.dk (WordPress) website: pages, sources, actions and the step into the configurator.
+export const getWebsiteOverview = (from, to) => {
+  const params = new URLSearchParams();
+  if (from) params.set('from', from);
+  if (to) params.set('to', to);
+  return apiFetch(`/api/reports/website-overview?${params}`);
 };

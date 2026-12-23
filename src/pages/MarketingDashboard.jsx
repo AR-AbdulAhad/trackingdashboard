@@ -1,10 +1,12 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { getAudienceGrowth, getEntryRate } from '../lib/api';
+import { getAudienceGrowth } from '../lib/api';
+import { useWebsiteOverview, WebsiteStats, WebsiteFunnel, WebsiteSources, WebsiteTopPages, WebsiteActions, SiteTabs } from '../components/WebsiteReport';
 import PageHeader from '../components/PageHeader';
 import { useDateRange } from '../context/DateRangeContext';
 import { useI18n } from '../context/I18nContext';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
-import { Megaphone, Target, ArrowRight, MousePointerClick } from 'lucide-react';
+import { Megaphone, Target, ArrowRight } from 'lucide-react';
 
 import { formatEducation } from './VisitorsPage';
 
@@ -47,17 +49,14 @@ const CustomTooltip = ({ active, payload, label }) => {
 export default function MarketingDashboard() {
   const { from, to } = useDateRange();
   const { t } = useI18n();
+  const [site, setSite] = useState('configurator');
   const { data: growthData, isLoading: growthLoading } = useQuery({
     queryKey: ['audience-growth', from, to],
     queryFn: () => getAudienceGrowth(from, to),
     retry: 1,
   });
 
-  const { data: entryData, isLoading: entryLoading } = useQuery({
-    queryKey: ['entry-rate', from, to],
-    queryFn: () => getEntryRate(from, to),
-    retry: 1,
-  });
+  const website = useWebsiteOverview(from, to);
 
   const trendData = growthData?.trend || [];
 
@@ -74,6 +73,21 @@ export default function MarketingDashboard() {
         description={t('Audience growth, entry points, and remarketing segments')}
       />
 
+      <SiteTabs value={site} onChange={setSite} hints={{ configurator: t('Designs started in the cap and studywear configurators'), website: t('Website traffic, pages and clicks to the configurator') }} />
+
+      {site === 'website' && <>
+{/* ---------- studentlife.dk website ---------- */}
+      <WebsiteStats {...website} />
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <WebsiteFunnel {...website} />
+        <WebsiteSources {...website} />
+        <WebsiteTopPages {...website} />
+        <WebsiteActions {...website} />
+      </div>
+      </>}
+
+      {site === 'configurator' && <>
+{/* ---------- Configurator ---------- */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Growth Chart */}
         <div className="card lg:col-span-2">
@@ -136,38 +150,9 @@ export default function MarketingDashboard() {
             </div>
           </div>
 
-          <div className="card border-t-4 border-t-sky-500 bg-white">
-            <div className="flex items-center gap-2 mb-4">
-              <MousePointerClick className="w-5 h-5 text-sky-500" />
-              <h2 className="font-bold text-slate-800 brand-text">{t('Website → Configurator Entry')}</h2>
-            </div>
-            {entryLoading ? (
-              <div className="h-24 bg-slate-50 animate-pulse rounded-xl" />
-            ) : (
-              <div className="space-y-4 mt-2">
-                <div>
-                  <div className="flex justify-between text-xs font-bold mb-1">
-                    <span className="text-slate-500">{t('Graduation Cap Entry')}</span>
-                    <span className="text-sky-600">{entryData?.gradcap?.started} / {entryData?.gradcap?.fromWordpress}</span>
-                  </div>
-                  <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
-                    <div className="h-full bg-sky-500 rounded-full" style={{ width: `${(entryData?.gradcap?.started / (entryData?.gradcap?.fromWordpress || 1)) * 100}%` }} />
-                  </div>
-                </div>
-                <div>
-                  <div className="flex justify-between text-xs font-bold mb-1">
-                    <span className="text-slate-500">{t('Studywear Entry')}</span>
-                    <span className="text-indigo-600">{entryData?.studywear?.started} / {entryData?.studywear?.fromWordpress}</span>
-                  </div>
-                  <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
-                    <div className="h-full bg-indigo-500 rounded-full" style={{ width: `${(entryData?.studywear?.started / (entryData?.studywear?.fromWordpress || 1)) * 100}%` }} />
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
         </div>
       </div>
+      </>}
     </div>
   );
 }
