@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { getJourneySummary } from '../lib/api';
+import { useWebsiteOverview, WebsiteFunnel, WebsiteSources, SiteTabs } from '../components/WebsiteReport';
 import PageHeader from '../components/PageHeader';
 import { useDateRange } from '../context/DateRangeContext';
 import { useI18n } from '../context/I18nContext';
@@ -29,12 +31,14 @@ const StatCard = ({ title, value, desc, icon: Icon, color }) => (
 export default function JourneyDashboard() {
   const { from, to } = useDateRange();
   const { t } = useI18n();
+  const [site, setSite] = useState('configurator');
   const { data, isLoading } = useQuery({
     queryKey: ['journey-summary', from, to],
     queryFn: () => getJourneySummary(from, to),
     retry: 1,
   });
 
+  const website = useWebsiteOverview(from, to);
   const returnRatePct = (data?.returnRate * 100) || 0;
   const pieData = [
     { name: t('Returning'), value: returnRatePct },
@@ -51,6 +55,19 @@ export default function JourneyDashboard() {
         title={t('Customer Journey Analytics')} 
         description={t('Lifecycle tracking, behavioral insights, and returning visitor metrics')}
       />
+
+      <SiteTabs value={site} onChange={setSite} hints={{ configurator: t('Visits, returns and time to purchase'), website: t('From studentlife.dk to the configurator') }} />
+
+      {site === 'website' && <>
+{/* ---------- studentlife.dk → configurator ---------- */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <WebsiteFunnel {...website} />
+        <WebsiteSources {...website} />
+      </div>
+      </>}
+
+      {site === 'configurator' && <>
+
 
       {isLoading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
@@ -143,7 +160,9 @@ export default function JourneyDashboard() {
                 </div>
                 <div>
                   <p className="text-sm font-bold text-slate-800">{t('Discovery Phase')}</p>
-                  <p className="text-xs text-slate-500">{t('Users land on WordPress site and enter configurators.')}</p>
+                  <p className="text-xs text-slate-500">{website.data?.funnel?.websiteVisitors
+                    ? t('{n} of {total} studentlife.dk visitors opened a configurator, after ~{pages} pages.').replace('{n}', website.data.funnel.startedConfigurator).replace('{total}', website.data.funnel.websiteVisitors).replace('{pages}', website.data.avgPagesBeforeConfigurator || 0)
+                    : t('Users land on studentlife.dk and enter configurators.')}</p>
                 </div>
               </div>
               
@@ -160,6 +179,7 @@ export default function JourneyDashboard() {
           </div>
         </div>
       </div>
+      </>}
     </div>
   );
 }

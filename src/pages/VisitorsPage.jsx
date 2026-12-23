@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { getVisitors, getVisitorDetails, getRecordingPlayback } from '../lib/api';
 import PageHeader from '../components/PageHeader';
+import SiteActivityCard from '../components/SiteActivityCard';
 import {
   Search, Filter, ChevronLeft, ChevronRight, ShoppingBag, Eye, Database,
   PlayCircle, CheckCircle, AlertCircle, AlertTriangle, Clock, Percent, Layers, Tag,
@@ -284,9 +285,14 @@ const JOURNEY_STATUS = {
 };
 
 // Older visitors were tracked before per-design history existed: build one journey from the snapshot.
+// Page views and site clicks (studentlife.dk tracker) are shown under Site activity, not as a design.
+const SITE_EVENT_NAMES = new Set(['page_view', 'page_engagement', 'scroll_depth', 'outbound_click', 'contact_click',
+  'configurator_entry_click', 'form_submit', 'program_selected', 'package_popup_opened', 'file_download']);
+const isConfiguratorEvent = e => e && e.sourceApp !== 'wordpress' && !SITE_EVENT_NAMES.has(e.eventName);
+
 const legacyJourney = (data) => {
   const stepTracking = data.stepTracking;
-  const events = data.events && !Array.isArray(data.events) ? Object.values(data.events) : (data.events || []);
+  const events = (data.events && !Array.isArray(data.events) ? Object.values(data.events) : (data.events || [])).filter(isConfiguratorEvent);
   const stepViews = events.filter(e => e.eventName === 'configurator_step_view');
   const abandonEvent = events.find(e => e.eventName === 'configurator_abandoned');
   const checkoutEvent = events.find(e => e.eventName === 'checkout_started' || e.eventName === 'add_to_cart');
@@ -538,6 +544,14 @@ const JourneyCard = ({ journey }) => {
   );
 };
 
+// Has this visitor used a configurator (or ordered)? Otherwise they are a studentlife.dk-only visitor.
+const usedConfigurator = (data, journeys) => Boolean(journeys?.length || data?.orders?.length || data?.siteActivity?.firstConfiguratorAt);
+const ConfiguratorHeading = () => (
+  <h3 className="font-bold text-slate-800 text-sm flex items-center gap-2 pt-1">
+    <span className="w-2 h-2 rounded-full bg-indigo-500" /> Then in the configurator
+  </h3>
+);
+
 const VisitorOverviewTab = ({ data, journeys, selectedJourney, onSelectJourney, formatDate, formatDateTime }) => {
   const journey = journeys[selectedJourney] || journeys[0];
   const purchasedOrders = uniquePurchasedOrders(Array.isArray(data.orders) ? data.orders : []);
@@ -599,10 +613,20 @@ const VisitorOverviewTab = ({ data, journeys, selectedJourney, onSelectJourney, 
         </div>
       </div>
 
-      {/* 2. Every visit / plan the visitor explored; paid ones first */}
-      <JourneySelector journeys={journeys} visits={data.visits} selected={selectedJourney} onSelect={onSelectJourney} formatDateTime={formatDateTime} />
-      {journey ? <JourneyCard journey={journey} /> : (
-        <div className="p-5 rounded-2xl border border-dashed border-slate-200 text-center text-xs text-slate-400">No configurator activity yet.</div>
+      {/* 2. First what they did on studentlife.dk, then what they did in the configurator. */}
+      <SiteActivityCard activity={data.siteActivity} formatDateTime={formatDateTime} wentToConfigurator={usedConfigurator(data, journeys)} />
+
+      {usedConfigurator(data, journeys) && (
+        <>
+          {data.siteActivity?.visits?.length > 0 && <ConfiguratorHeading />}
+          <JourneySelector journeys={journeys} visits={data.visits} selected={selectedJourney} onSelect={onSelectJourney} formatDateTime={formatDateTime} />
+          {journey ? <JourneyCard journey={journey} /> : (
+            <div className="p-5 rounded-2xl border border-dashed border-slate-200 text-center text-xs text-slate-400">No configurator steps recorded.</div>
+          )}
+        </>
+      )}
+      {!usedConfigurator(data, journeys) && !data.siteActivity?.visits?.length && (
+        <div className="p-5 rounded-2xl border border-dashed border-slate-200 text-center text-xs text-slate-400">No activity recorded yet.</div>
       )}
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
@@ -730,9 +754,12 @@ const VisitorDetailPanel = ({ visitorId, onClose }) => {
 
               {activeTab === 'timeline' && (
                 <div className="animate-fade-in space-y-4">
+                  <SiteActivityCard activity={data.siteActivity} formatDateTime={formatDateTime} wentToConfigurator={usedConfigurator(data, journeys)} />
+                  {usedConfigurator(data, journeys) && <>
+                  {data.siteActivity?.visits?.length > 0 && <ConfiguratorHeading />}
                   <JourneySelector journeys={journeys} visits={data.visits} selected={journeyIndex} onSelect={setSelectedJourney} formatDateTime={formatDateTime} />
                   <div className="relative pl-4 border-l-2 border-slate-200 space-y-4">
-                    {(journeys[journeyIndex]?.events || (Array.isArray(data.events) ? data.events : Object.values(data.events || {})))
+                    {(journeys[journeyIndex]?.events || (Array.isArray(data.events) ? data.events : Object.values(data.events || {})).filter(isConfiguratorEvent))
                       .filter(event => !isHidden3DCrashEvent(event))
                       .map((event, i) => (
                       <div key={event.id || i} className="relative">
@@ -741,6 +768,7 @@ const VisitorDetailPanel = ({ visitorId, onClose }) => {
                       </div>
                     ))}
                   </div>
+                  </>}
                 </div>
               )}
 
@@ -811,6 +839,9 @@ export default function VisitorsPage() {
   const [eduFilter, setEduFilter] = useState('');
   const [pkgFilter, setPkgFilter] = useState('');
   const [orderFilter, setOrderFilter] = useState('');
+  // Each person is in one section: configurator (incl. their studentlife.dk history) or website only.
+  const [section, setSection] = useState('configurator');
+  const isWebsite = section === 'website';
 
   const location = useLocation();
   const navigate = useNavigate();
@@ -818,8 +849,8 @@ export default function VisitorsPage() {
   const selectedVisitorId = queryParams.get('id');
 
   const { data, isLoading, isFetching } = useQuery({
-    queryKey: ['visitors', page, limit, search, eduFilter, pkgFilter, orderFilter],
-    queryFn: () => getVisitors({ page, limit, search, educationType: eduFilter, packageType: pkgFilter, purchased: orderFilter }),
+    queryKey: ['visitors', section, page, limit, search, eduFilter, pkgFilter, orderFilter],
+    queryFn: () => getVisitors({ section, page, limit, search, ...(isWebsite ? {} : { educationType: eduFilter, packageType: pkgFilter, purchased: orderFilter }) }),
     placeholderData: keepPreviousData,
   });
 
@@ -828,7 +859,21 @@ export default function VisitorsPage() {
 
   // Any filter change starts again at page 1.
   const setFilter = setter => value => { setter(value); setPage(1); };
-  const hasFilters = Boolean(search || eduFilter || pkgFilter || orderFilter);
+  const hasFilters = Boolean(search || (!isWebsite && (eduFilter || pkgFilter || orderFilter)));
+  const counts = data?.sectionCounts;
+  const sectionTab = (key, label, hint, count) => (
+    <button
+      key={key}
+      onClick={() => { setSection(key); setPage(1); }}
+      className={`flex-1 sm:flex-none text-left px-4 py-2.5 rounded-xl border transition-all ${section === key ? 'bg-white border-sky-300 shadow-sm ring-2 ring-sky-100' : 'bg-transparent border-transparent hover:bg-white/60'}`}
+    >
+      <span className={`flex items-center gap-2 text-sm font-bold ${section === key ? 'text-slate-900' : 'text-slate-500'}`}>
+        {label}
+        {count !== undefined && <span className={`text-[11px] px-2 py-0.5 rounded-full ${section === key ? 'bg-sky-100 text-sky-700' : 'bg-slate-200 text-slate-600'}`}>{count.toLocaleString()}</span>}
+      </span>
+      <span className="block text-[11px] text-slate-400 font-medium">{hint}</span>
+    </button>
+  );
   const clearFilters = () => { setSearch(''); setEduFilter(''); setPkgFilter(''); setOrderFilter(''); setPage(1); };
 
   const total = data?.total ?? 0;
@@ -846,6 +891,12 @@ export default function VisitorsPage() {
 
       <div className="card h-full flex flex-col p-0 overflow-hidden">
 
+        {/* Sections: every person appears in exactly one. */}
+        <div className="p-2 md:px-4 border-b border-slate-200 bg-slate-100/70 flex flex-col sm:flex-row gap-1">
+          {sectionTab('configurator', 'Configurator', 'Used a configurator; includes what they did on studentlife.dk first', counts?.configurator)}
+          {sectionTab('website', 'studentlife.dk', 'Only browsed the website, never opened a configurator', counts?.website)}
+        </div>
+
         {/* Toolbar */}
         {/* Mobile: stacked. sm–lg: search row + 3 equal filters. xl: everything on one row. */}
         <div className="p-4 md:p-6 border-b border-slate-200 grid grid-cols-1 sm:grid-cols-3 xl:grid-cols-[minmax(260px,1.6fr)_repeat(3,minmax(0,1fr))] gap-3 items-center bg-slate-50/50">
@@ -860,6 +911,7 @@ export default function VisitorsPage() {
             />
           </div>
 
+          {!isWebsite && <>
           <select value={eduFilter} onChange={e => setFilter(setEduFilter)(e.target.value)} className={selectCls} aria-label="Education filter">
             <option value="">All educations</option>
             {EDUCATION_LIST.map(edu => <option key={edu.value} value={edu.value}>{edu.label}</option>)}
@@ -870,6 +922,7 @@ export default function VisitorsPage() {
           <select value={orderFilter} onChange={e => setFilter(setOrderFilter)(e.target.value)} className={selectCls} aria-label="Order filter">
             {ORDER_FILTERS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
+          </>}
         </div>
 
         {/* Result summary */}
@@ -892,23 +945,30 @@ export default function VisitorsPage() {
             <thead>
               <tr className="bg-slate-100 text-slate-500 text-xs uppercase tracking-wider font-bold">
                 <th className="p-4 font-bold">Visitor</th>
-                <th className="p-4 font-bold">Education</th>
-                <th className="p-4 font-bold">Package</th>
+                {isWebsite ? <>
+                  <th className="p-4 font-bold">Came from</th>
+                  <th className="p-4 font-bold">Pages</th>
+                  <th className="p-4 font-bold">Last page</th>
+                </> : <>
+                  <th className="p-4 font-bold">Education</th>
+                  <th className="p-4 font-bold">Package</th>
+                  <th className="p-4 font-bold">studentlife.dk</th>
+                </>}
                 <th className="p-4 font-bold">Visits</th>
-                <th className="p-4 font-bold">Orders</th>
+                {!isWebsite && <th className="p-4 font-bold">Orders</th>}
                 <th className="p-4 font-bold">Last Active</th>
               </tr>
             </thead>
             <tbody>
               {isLoading ? (
                 <tr>
-                  <td colSpan="6" className="p-8 text-center">
+                  <td colSpan={isWebsite ? 6 : 7} className="p-8 text-center">
                     <div className="flex justify-center"><div className="w-6 h-6 border-2 border-sky-200 border-t-sky-500 rounded-full animate-spin" /></div>
                   </td>
                 </tr>
               ) : !data?.visitors?.length ? (
                 <tr>
-                  <td colSpan="6" className="p-12 text-center text-slate-400">
+                  <td colSpan={isWebsite ? 6 : 7} className="p-12 text-center text-slate-400">
                     <Database className="w-12 h-12 mx-auto mb-3 opacity-20" />
                     <p className="font-bold">{hasFilters ? 'No visitors match these filters.' : 'No visitors found.'}</p>
                     {hasFilters && <button onClick={clearFilters} className="mt-2 text-sm font-bold text-sky-600">Clear filters</button>}
@@ -947,6 +1007,23 @@ export default function VisitorsPage() {
                           </div>
                         </div>
                       </td>
+                      {isWebsite ? <>
+                      <td className="p-4 text-xs">
+                        {v.website?.landingSource ? (
+                          <span className="font-semibold text-slate-700">{v.website.landingSource.source}<span className="text-slate-400 font-medium"> / {v.website.landingSource.medium}</span></span>
+                        ) : <span className="text-slate-400">—</span>}
+                        {v.website?.firstPage && <span className="block text-[11px] text-slate-400 truncate max-w-[200px]">landed on {v.website.firstPage}</span>}
+                      </td>
+                      <td className="p-4">
+                        <span className="text-sm font-bold text-slate-700">{v.website?.pageViews ?? 0}</span>
+                        <span className="text-[11px] text-slate-400 ml-1">({v.website?.pagesSeen ?? 0} different)</span>
+                        {v.website?.clickedConfigurator && <span className="block mt-1 text-[10px] font-bold text-indigo-600 bg-indigo-50 px-1.5 py-0.5 rounded w-max">clicked to configurator</span>}
+                      </td>
+                      <td className="p-4 text-xs">
+                        <span className="font-semibold text-slate-700 block truncate max-w-[220px]" title={v.website?.lastPage}>{v.website?.lastPageTitle || v.website?.lastPage || '—'}</span>
+                        {v.website?.lastPageTitle && <span className="text-[11px] text-slate-400 block truncate max-w-[220px]">{v.website.lastPage}</span>}
+                      </td>
+                      </> : <>
                       <td className="p-4">
                         {v.educationType ? (
                           <span className={`badge ${eduBadgeMap[v.educationType] || eduBadgeMap[formatEducation(v.educationType)] || 'bg-slate-100 text-slate-700'}`}>
@@ -962,10 +1039,18 @@ export default function VisitorsPage() {
                         ) : <span className="text-slate-400 text-sm">—</span>}
                       </td>
                       <td className="p-4">
+                        {v.website ? (
+                          <span className="text-[11px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-2 py-1 rounded-lg inline-block" title={`Came via studentlife.dk${v.website.landingSource ? ` (${v.website.landingSource.source} / ${v.website.landingSource.medium})` : ''}`}>
+                            {v.website.pageViews} page{v.website.pageViews === 1 ? '' : 's'} first
+                          </span>
+                        ) : <span className="text-slate-400 text-xs">direct</span>}
+                      </td>
+                      </>}
+                      <td className="p-4">
                         <span className="text-sm font-bold text-slate-700">{v.visitCount}</span>
                         {v.isReturning && v.visitCount > 1 && <span className="ml-1.5 text-[10px] font-bold text-sky-600 bg-sky-50 px-1.5 py-0.5 rounded">returning</span>}
                       </td>
-                      <td className="p-4">
+                      {!isWebsite && <td className="p-4">
                         {orderCount > 0 ? (
                           <span className="badge badge-green font-bold flex items-center gap-1 w-max shadow-sm">
                             <ShoppingBag className="w-3.5 h-3.5" />
@@ -974,8 +1059,8 @@ export default function VisitorsPage() {
                         ) : (
                           <span className="text-slate-400 text-xs font-medium">No order</span>
                         )}
-                      </td>
-                      <td className="p-4 text-xs font-medium text-slate-500 whitespace-nowrap">{formatDate(v.lastVisitAt)}</td>
+                      </td>}
+                      <td className="p-4 text-xs font-medium text-slate-500 whitespace-nowrap">{formatDate(isWebsite ? (v.website?.lastSeenAt || v.lastVisitAt) : v.lastVisitAt)}</td>
                     </tr>
                   );
                 })
